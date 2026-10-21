@@ -1,0 +1,136 @@
+package io.github.busybin.gitrehub.compose.feed
+
+import io.github.busybin.gitrehub.core.model.Event
+import io.github.busybin.gitrehub.core.model.EventType
+import io.github.busybin.gitrehub.core.model.parseInteractions
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Parsing of the one-shot GraphQL answer behind "who starred / forked / opened something on my repos".
+ *
+ * The fixture mirrors a **real** response (trimmed to one repo from a public payload),
+ * including the parts that are easy to get wrong: the viewer's own star and own PR must be dropped,
+ * and GraphQL's `issues` list contains pull requests too (so #2 must not appear twice).
+ */
+class InteractionsTest {
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private fun parse(raw: String): List<Event> =
+        parseInteractions(json.parseToJsonElement(raw), json)
+
+    private val raw = """
+    {
+      "viewer": {
+        "login": "octocat",
+        "repositories": {
+          "nodes": [
+            {
+              "nameWithOwner": "busybin/hello-world",
+              "stargazers": {
+                "edges": [
+                  { "starredAt": "2026-10-16T23:16:34Z", "node": { "login": "octocat", "avatarUrl": "https://avatars/octocat" } },
+                  { "starredAt": "2026-10-15T10:00:00Z", "node": { "login": "monalisa", "avatarUrl": "https://avatars/hubot" } }
+                ]
+              },
+              "forks": {
+                "nodes": [
+                  { "nameWithOwner": "octocat/hello-world",
+                    "createdAt": "2026-10-15T00:04:17Z", "owner": { "login": "octocat", "avatarUrl": "https://avatars/octocat" } }
+                ]
+              },
+              "pullRequests": {
+                "nodes": [
+                  { "number": 2, "title": "i18n: add Simplified Chinese translation", "createdAt": "2026-10-15T00:09:55Z",
+                    "state": "CLOSED", "merged": false, "author": { "login": "octocat", "avatarUrl": "https://avatars/octocat" } },
+                  { "number": 9, "title": "my own work", "createdAt": "2026-10-14T00:00:00Z",
+                    "state": "OPEN", "merged": false, "author": { "login": "octocat", "avatarUrl": "https://avatars/octocat" } }
+                ]
+              },
+              "issues": {
+                "nodes": [
+                  { "number": 2, "title": "i18n: add Simplified Chinese translation", "createdAt": "2026-10-15T00:09:55Z",
+                    "state": "CLOSED", "author": { "login": "octocat", "avatarUrl": "https://avatars/octocat" } },
+                  { "number": 7, "title": "luci: page spacing is off", "createdAt": "2026-10-13T00:00:00Z",
+                    "state": "OPEN", "author": { "login": "someone", "avatarUrl": "https://avatars/someone" } }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+    """.trimIndent()
+
+    @Test
+    fun someoneElseStarringMyRepoBecomesAFeedRow() {
+        val star = parse(raw).single { it.type == EventType.WatchEvent }
+        assertEquals("monalisa", star.actor?.login)
+        assertEquals("https://avatars/hubot", star.actor?.avatarUrl)
+        assertEquals("busybin/hello-world", star.repo?.fullName)
+        assertEquals(EventVerb.STAR, star.verb())
+    }
+
+    @Test
+    fun aForkCarriesTheForkerAndMyRepo() {
+        val fork = parse(raw).single { it.type == EventType.ForkEvent }
+        assertEquals("octocat", fork.actor?.login)
+        assertEquals("busybin/hello-world", fork.repo?.fullName)
+        assertEquals(EventVerb.FORK, fork.verb())
+    }
+
+    /** Tapping "someone forked my repo" must open the fork, not my repo. */
+    @Test
+    fun aForkOpensTheForkedRepositoryNotMine() {
+        val fork = parse(raw).single { it.type == EventType.ForkEvent }
+        assertEquals(FeedTarget.ForkedRepo("octocat/hello-world"), fork.feedTarget())
+        // The card's second line also shows the fork's repo name.
+        assertEquals("octocat/hello-world", fork.titleLine())
+    }
+
+    /**
+     * The whole point: the PR author shows up, with the number and the title.
+     *
+     * The fixture's PR is `CLOSED` (Synthetic data.
+     */
+    @Test
+    fun aPullRequestShowsItsAuthorNotTheOwner() {
+        val pr = parse(raw).single { it.type == EventType.PullRequestEvent }
+        assertEquals("octocat", pr.actor?.login)
+        assertEquals(EventVerb.PR_OPENED, pr.verb())
+        assertEquals("i18n: add Simplified Chinese translation", pr.titleLine())
+    }
+
+    @Test
+    fun graphqlIssuesContainingPullRequestsDoNotDuplicateThem() {
+        val issues = parse(raw).filter { it.type == EventType.IssuesEvent }
+        assertEquals(listOf("#7"), issues.map { it.numberLabel() })
+        assertEquals("someone", issues.single().actor?.login)
+    }
+
+    @Test
+    fun myOwnActionsAreNotInteractions() {
+        val logins = parse(raw).map { it.actor?.login }
+        assertEquals(listOf("monalisa", "octocat", "octocat", "someone"), logins.filterNotNull().sorted())
+    }
+
+    /** Same input, same ids — read state and list keys must survive a refresh. */
+    @Test
+    fun syntheticIdsAreStableAndNeverCollideWithRealOnes() {
+        val first = parse(raw).map { it.id }
+        val second = parse(raw).map { it.id }
+        assertEquals(first, second)
+        assertEquals(first.size, first.toSet().size)
+        assertTrue(first.all { it < 0 })
+    }
+
+    @Test
+    fun anEmptyAnswerIsJustAnEmptyList() {
+        assertEquals(emptyList<Any>(), parse("{}"))
+        assertEquals(emptyList<Any>(), parse("""{"viewer":null}"""))
+        assertEquals(emptyList<Any>(), parse("""{"viewer":{"repositories":null}}"""))
+    }
+}
