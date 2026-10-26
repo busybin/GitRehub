@@ -11,15 +11,6 @@ An open-source GitHub client for Android with a modern **Material 3 / Jetpack Co
 Not affiliated with GitHub, Inc. GitRehub is an independent client for the public GitHub API; no
 GitHub artwork or logo is bundled.
 
-## Screenshots
-
-| Activity | Repositories | Repository |
-| --- | --- | --- |
-| ![Activity feed](screenshots/feed.png) | ![Repositories](screenshots/repositories.png) | ![Repository overview](screenshots/repository.png) |
-| ![Rendered README](screenshots/readme.png) | ![Code browser](screenshots/code.png) | ![Settings and themes](screenshots/settings.png) |
-
-Taken on an Android 14 emulator at 1080×2400. More in
-
 ## Features
 
 **Interface**
