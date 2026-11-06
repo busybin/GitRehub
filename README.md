@@ -3,9 +3,6 @@
 
 # GitRehub
 
-<p align="center">
-</p>
-
 An open-source GitHub client for Android with a modern **Material 3 / Jetpack Compose** interface.
 
 Not affiliated with GitHub, Inc. GitRehub is an independent client for the public GitHub API; the
