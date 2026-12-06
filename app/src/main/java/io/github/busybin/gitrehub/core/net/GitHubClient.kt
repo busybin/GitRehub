@@ -78,6 +78,9 @@ object GitHubClient {
     /** No disk cache, wide dispatcher: repository zipballs and the parallel blob fallback. */
     private val downloadClient: OkHttpClient by lazy { HttpProvider.provideDownloadClient() }
 
+    /** No auth interceptor at all: absolute payload URLs (gist raw links) must not carry a token. */
+    private val plainClient: OkHttpClient by lazy { HttpProvider.providePlainClient() }
+
     /**
      * Clients keyed by one explicit token. Used to validate a token before it is stored, and by the
      * background pollers, which query every stored account. One client per stored token: building
@@ -165,9 +168,13 @@ object GitHubClient {
         execute(builder.build(), token = null, cacheOnly = cacheOnly).first
     }
 
-    /** Plain text behind an absolute URL on another host (gist raw links); no token is sent. */
+    /**
+     * Plain text behind an absolute URL on another host (gist raw links). Uses [plainClient]: a
+     * `token = null` argument alone is not enough, because the shared client's interceptor would
+     * still attach the session token from `PrefGetter`.
+     */
     suspend fun getTextAbsolute(url: String): String = withContext(Dispatchers.IO) {
-        execute(Request.Builder().url(url).get().build(), token = null, cacheOnly = false).first
+        executeWith(plainClient, Request.Builder().url(url).get().build()).first
     }
 
     /**
@@ -351,9 +358,13 @@ object GitHubClient {
     }
 
     /** Performs the call; throws [ApiException] for anything that is not a 2xx answer. */
-    private fun execute(request: Request, token: String?, cacheOnly: Boolean): Pair<String, Headers> {
+    private fun execute(request: Request, token: String?, cacheOnly: Boolean): Pair<String, Headers> =
+        executeWith(clientFor(token, cacheOnly), request)
+
+    /** Same as [execute] but with an explicitly selected client (the unauthenticated one). */
+    private fun executeWith(client: OkHttpClient, request: Request): Pair<String, Headers> {
         val response = try {
-            clientFor(token, cacheOnly).newCall(request).execute()
+            client.newCall(request).execute()
         } catch (e: IOException) {
             throw ApiException(ApiError(0, e.message ?: e.javaClass.simpleName), e)
         }

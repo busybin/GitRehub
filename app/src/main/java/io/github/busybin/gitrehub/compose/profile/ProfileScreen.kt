@@ -49,6 +49,7 @@ import io.github.busybin.gitrehub.R
 import io.github.busybin.gitrehub.compose.common.AsyncContent
 import io.github.busybin.gitrehub.compose.common.Avatar
 import io.github.busybin.gitrehub.compose.common.ConfirmDialog
+import io.github.busybin.gitrehub.compose.common.LinkCopyDialog
 import io.github.busybin.gitrehub.compose.common.compactNumber
 import io.github.busybin.gitrehub.helper.BrowserLauncher
 
@@ -71,6 +72,11 @@ fun ProfileScreen(
     val saveResult by vm.saveResult.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var showEdit by remember { mutableStateOf(false) }
+    var failedUrl by remember { mutableStateOf<String?>(null) }
+
+    fun open(url: String) {
+        if (!openInBrowser(context, url)) failedUrl = url
+    }
 
     LaunchedEffect(Unit) { vm.load() }
 
@@ -198,21 +204,24 @@ fun ProfileScreen(
             if (!user.company.isNullOrBlank()) InfoRow(Icons.Outlined.Business, user.company)
             if (!user.location.isNullOrBlank()) InfoRow(Icons.Outlined.LocationOn, user.location)
             if (!user.blog.isNullOrBlank()) {
-                InfoRow(Icons.Outlined.Link, user.blog, onClick = { openInBrowser(context, user.blog) })
+                InfoRow(Icons.Outlined.Link, user.blog, onClick = { open(user.blog) })
             }
 
             Spacer(Modifier.height(24.dp))
-            TextButton(onClick = { openInBrowser(context, user.htmlUrl ?: "https://github.com") }) {
+            TextButton(onClick = { open(user.htmlUrl ?: "https://github.com") }) {
                 Text(stringResource(R.string.m3_open_profile_browser))
             }
             Spacer(Modifier.height(24.dp))
         }
     }
+    failedUrl?.let { url ->
+        LinkCopyDialog(url = url, onDismiss = { failedUrl = null })
+    }
 }
 
-internal fun openInBrowser(context: Context, url: String) {
+/** False when no browser could handle the link; callers fall back to a copyable dialog. */
+internal fun openInBrowser(context: Context, url: String): Boolean =
     BrowserLauncher.open(context, url)
-}
 
 @Composable
 private fun EditProfileDialog(

@@ -57,8 +57,7 @@ class AccountsViewModel : ViewModel() {
         }
     }
 
-    fun remove(account: StoredAccount) {
-        if (_busy.value) return
+    fun remove(account: StoredAccount) {        if (_busy.value) return
         _busy.value = true
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) { Session.removeAccount(account.login.orEmpty()) }

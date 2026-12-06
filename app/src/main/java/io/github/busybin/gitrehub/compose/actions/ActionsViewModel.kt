@@ -4,7 +4,8 @@ import androidx.lifecycle.viewModelScope
 import io.github.busybin.gitrehub.R
 import io.github.busybin.gitrehub.compose.common.LoadState
 import io.github.busybin.gitrehub.compose.common.UiText
-import io.github.busybin.gitrehub.compose.common.toUiText
+import io.github.busybin.gitrehub.compose.common.WriteMessage
+import io.github.busybin.gitrehub.compose.common.writeError
 import io.github.busybin.gitrehub.compose.common.PageResult
 import io.github.busybin.gitrehub.compose.common.PagedViewModel
 import io.github.busybin.gitrehub.compose.common.launchLoad
@@ -84,8 +85,9 @@ class ActionsViewModel : PagedViewModel<WorkflowRun>() {
     private val _acting = MutableStateFlow<Long?>(null)
     val acting: StateFlow<Long?> = _acting.asStateFlow()
 
-    private val _message = MutableStateFlow<UiText?>(null)
-    val message: StateFlow<UiText?> = _message.asStateFlow()
+    /** One-shot result of rerun / cancel / dispatch, shown in the shared write banner. */
+    private val _message = MutableStateFlow<WriteMessage?>(null)
+    val message: StateFlow<WriteMessage?> = _message.asStateFlow()
 
     fun consumeMessage() { _message.value = null }
 
@@ -107,10 +109,13 @@ class ActionsViewModel : PagedViewModel<WorkflowRun>() {
             }
             _acting.value = null
             if (result.isSuccess) {
-                _message.value = UiText.res(R.string.m3_actions_dispatched)
+                _message.value = WriteMessage(
+                    UiText.res(R.string.m3_actions_dispatched), error = false,
+                )
                 refresh()
             } else {
-                _message.value = result.exceptionOrNull()?.toUiText()
+                _message.value = result.exceptionOrNull()
+                    ?.let { WriteMessage(it.writeError(), error = true) }
             }
         }
     }
@@ -122,10 +127,13 @@ class ActionsViewModel : PagedViewModel<WorkflowRun>() {
             val result = runCatching { withContext(Dispatchers.IO) { block() } }
             _acting.value = null
             if (result.isSuccess) {
-                _message.value = UiText.res(R.string.m3_actions_action_done)
+                _message.value = WriteMessage(
+                    UiText.res(R.string.m3_actions_action_done), error = false,
+                )
                 refresh()
             } else {
-                _message.value = result.exceptionOrNull()?.toUiText()
+                _message.value = result.exceptionOrNull()
+                    ?.let { WriteMessage(it.writeError(), error = true) }
             }
         }
     }

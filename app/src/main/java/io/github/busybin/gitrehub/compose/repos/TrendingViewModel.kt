@@ -4,36 +4,45 @@ import androidx.annotation.StringRes
 import io.github.busybin.gitrehub.R
 import io.github.busybin.gitrehub.compose.common.PageResult
 import io.github.busybin.gitrehub.compose.common.PagedViewModel
-import io.github.busybin.gitrehub.compose.common.toPage
 import io.github.busybin.gitrehub.core.model.Repo
-import io.github.busybin.gitrehub.core.net.GitHubApi
+import io.github.busybin.gitrehub.core.net.GitHubClient
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Locale
-import java.util.TimeZone
 
-/** Trending time window: repos created within the last N days. */
-enum class TrendingPeriod(@StringRes val labelRes: Int, val days: Int) {
-    TODAY(R.string.m3_trending_today, 1),
-    WEEK(R.string.m3_trending_week, 7),
-    MONTH(R.string.m3_trending_month, 30),
+/** Trending time window, mapped to the page's `since` parameter. */
+enum class TrendingPeriod(@StringRes val labelRes: Int) {
+    TODAY(R.string.m3_trending_today),
+    WEEK(R.string.m3_trending_week),
+    MONTH(R.string.m3_trending_month),
 }
 
 /**
- * Trending repos.
+ * Trending repos, read from `github.com/trending`.
  *
- * GitHub has no public trending API, so this approximates it with search:
- * `q=created:>date stars:>N` + `sort=stars&order=desc`, i.e. "recently created, most starred".
- * Changing the period via [setPeriod] refetches page 1.
+ * There is no trending API, and the previous search-based approximation (`created:>date`
+ * + `sort=stars`) measured *creation* time rather than *rise* time, so a repo that blew up
+ * today but was created last week could never show up. The page itself carries the real
+ * per-window delta, so it is parsed instead — see [TrendingPageParser].
+ *
+ * Consequences visible to the UI: the page offers 10 / 14 / 18 rows and has no real
+ * pagination, so [hasMore] is always false. Changing the period or language refetches.
  */
 class TrendingViewModel : PagedViewModel<Repo>() {
 
-    /** `null` = every language. Language names are proper nouns, so they stay untranslated. */
+    /** `null` = every language; otherwise a page slug from [LANGUAGES]. */
     private val _language = MutableStateFlow<String?>(null)
     val language: StateFlow<String?> = _language.asStateFlow()
+
+    /**
+     * Window delta per repo, from the page's own "+N stars today" figure.
+     *
+     * A StateFlow, not a plain `var`: the screen reads it during composition, and a plain field
+     * would be updated after the list was already built, leaving the deltas invisible until some
+     * unrelated state happened to change.
+     */
+    private val _lastDeltas = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val lastDeltas: StateFlow<Map<String, Long>> = _lastDeltas.asStateFlow()
 
     private val _period = MutableStateFlow(TrendingPeriod.WEEK)
     val period: StateFlow<TrendingPeriod> = _period.asStateFlow()
@@ -51,27 +60,64 @@ class TrendingViewModel : PagedViewModel<Repo>() {
     }
 
     override suspend fun fetch(page: Int): PageResult<Repo> {
-        // stars:>3 just filters out freshly created repos nobody cares about, less noise.
-        val language = _language.value?.let { " language:\"$it\"" }.orEmpty()
-        val query = "created:>${sinceDate(_period.value)} stars:>3$language"
-        return GitHubApi.searchRepos(query, page = page, sort = "stars", order = "desc").toPage()
+        // The trending page has no real pagination (`page=N` returns the first page again),
+        // so only page 1 is ever requested and there is never a "load more".
+        if (page > 1) return PageResult(emptyList(), hasMore = false)
+        val url = buildUrl(_period.value, _language.value)
+        val html = GitHubClient.getTextAbsolute(url)
+        val rows = TrendingPageParser.parse(html)
+        if (rows.isEmpty()) {
+            throw IllegalStateException(
+                "Trending page returned no parsable rows (markup may have changed)"
+            )
+        }
+        _lastDeltas.value = rows.associate { it.repo.fullName to it.delta }
+        return PageResult(rows.map { it.repo }, hasMore = false)
     }
 
     companion object {
-        /** Languages offered in the filter; the search API matches them case-insensitively. */
+        /**
+         * Language filter values as the trending page expects them in `l=`: lowercase,
+         * hyphenated slugs. Display names are derived from [labelFor].
+         */
         val LANGUAGES = listOf(
-            "Kotlin", "Java", "Python", "JavaScript", "TypeScript", "Go", "Rust",
-            "C++", "C#", "Swift", "Dart", "Ruby", "PHP", "Shell",
+            "kotlin", "java", "python", "javascript", "typescript", "go", "rust",
+            "c++", "c#", "swift", "dart", "ruby", "php", "shell",
         )
 
-        /** GitHub's search syntax only accepts `YYYY-MM-DD` (UTC). */
-        fun sinceDate(period: TrendingPeriod, now: Long = System.currentTimeMillis()): String {
-            val calendar = Calendar.getInstance(TimeZone.getTimeZone("UTC"), Locale.US)
-            calendar.timeInMillis = now
-            calendar.add(Calendar.DAY_OF_YEAR, -period.days)
-            return SimpleDateFormat("yyyy-MM-dd", Locale.US)
-                .apply { timeZone = TimeZone.getTimeZone("UTC") }
-                .format(calendar.time)
+        private val DISPLAY = mapOf(
+            "kotlin" to "Kotlin", "java" to "Java", "python" to "Python",
+            "javascript" to "JavaScript", "typescript" to "TypeScript", "go" to "Go",
+            "rust" to "Rust", "c++" to "C++", "c#" to "C#", "swift" to "Swift",
+            "dart" to "Dart", "ruby" to "Ruby", "php" to "PHP", "shell" to "Shell",
+        )
+
+        /** Chip text for a slug; unknown slugs are shown as given rather than lowercased. */
+        fun labelFor(slug: String): String = DISPLAY[slug] ?: slug
+
+        /**
+         * Percent-encodes the characters that actually appear in our slugs (`+`, `#`).
+         * Hand-rolled instead of `Uri.encode` because that class is unavailable in JVM
+         * unit tests, and this screen's tests are the ones guarding the URL shape.
+         */
+        fun encodeSlug(slug: String): String = slug
+            .replace("+", "%2B")
+            .replace("#", "%23")
+
+        /**
+         * Builds the trending URL. `spoken_language_code` is never sent: adding it swaps the
+         * whole ranking pool (the default 10 rows and the 24 it returns share one entry).
+         */
+        fun buildUrl(period: TrendingPeriod, language: String?): String {
+            val since = when (period) {
+                TrendingPeriod.TODAY -> "daily"
+                TrendingPeriod.WEEK -> "weekly"
+                TrendingPeriod.MONTH -> "monthly"
+            }
+            val base = "https://github.com/trending?since=$since"
+            return if (language.isNullOrBlank()) base
+            else base + "&l=" + encodeSlug(language)
         }
+
     }
 }

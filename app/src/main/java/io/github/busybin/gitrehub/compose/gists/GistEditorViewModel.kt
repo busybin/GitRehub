@@ -5,8 +5,9 @@ import androidx.lifecycle.viewModelScope
 import io.github.busybin.gitrehub.R
 import io.github.busybin.gitrehub.compose.common.LoadState
 import io.github.busybin.gitrehub.compose.common.UiText
+import io.github.busybin.gitrehub.compose.common.WriteMessage
 import io.github.busybin.gitrehub.compose.common.launchLoad
-import io.github.busybin.gitrehub.compose.common.toUiText
+import io.github.busybin.gitrehub.compose.common.writeError
 import io.github.busybin.gitrehub.core.model.Gist
 import io.github.busybin.gitrehub.core.net.GitHubApi
 import kotlinx.coroutines.Dispatchers
@@ -33,8 +34,9 @@ class GistEditorViewModel : ViewModel() {
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
-    private val _message = MutableStateFlow<UiText?>(null)
-    val message: StateFlow<UiText?> = _message.asStateFlow()
+    /** One-shot result shown in the shared write banner (green success / red failure). */
+    private val _message = MutableStateFlow<WriteMessage?>(null)
+    val message: StateFlow<WriteMessage?> = _message.asStateFlow()
 
     private val _saved = MutableStateFlow(false)
     val saved: StateFlow<Boolean> = _saved.asStateFlow()
@@ -61,9 +63,16 @@ class GistEditorViewModel : ViewModel() {
 
     fun save(id: String?, description: String, public: Boolean, filename: String, content: String) {
         if (_busy.value) return
-        val name = filename.trim().ifBlank { "gistfile1.md" }
+        // Renaming a gist file through PATCH would add a second file instead of renaming the old
+        // one, so an edit always keeps the filename it was loaded with.
+        val loadedName = (_state.value as? LoadState.Ready)?.value?.filename
+        val name = if (id.isNullOrBlank()) {
+            filename.trim().ifBlank { "gistfile1.md" }
+        } else {
+            loadedName?.takeIf { it.isNotBlank() } ?: filename.trim()
+        }
         if (content.isBlank()) {
-            _message.value = UiText.res(R.string.m3_gist_empty)
+            _message.value = WriteMessage(UiText.res(R.string.m3_gist_empty), error = true)
             return
         }
         _busy.value = true
@@ -73,15 +82,15 @@ class GistEditorViewModel : ViewModel() {
                     if (id.isNullOrBlank()) {
                         GitHubApi.createGist(description, public, mapOf(name to content))
                     } else {
-                        GitHubApi.updateGist(id, description, mapOf(name to content))
+                        GitHubApi.updateGist(id, description, mapOf(name to content), public)
                     }
                 }
             }
             _busy.value = false
             result.onSuccess {
-                _message.value = UiText.res(R.string.m3_gist_saved)
+                _message.value = WriteMessage(UiText.res(R.string.m3_gist_saved), error = false)
                 _saved.value = true
-            }.onFailure { _message.value = it.toUiText() }
+            }.onFailure { _message.value = WriteMessage(it.writeError(), error = true) }
         }
     }
 }

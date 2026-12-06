@@ -124,7 +124,7 @@ private fun DeviceFlow.Poll.Error.text(): UiText = when (reason) {
         if (detail.isNullOrBlank()) UiText.res(R.string.m3_network_error)
         else UiText.res(R.string.m3_device_connect_failed, detail)
 
-    DeviceFlow.Reason.OTHER -> UiText.raw(detail ?: "Unknown device flow error")
+    DeviceFlow.Reason.OTHER -> UiText.res(R.string.m3_device_unknown_error)
 }
 
 private fun Throwable.asUiText(): UiText =
@@ -136,6 +136,6 @@ private fun Throwable.asUiText(): UiText =
             DeviceFlow.Reason.NO_CODE -> UiText.res(R.string.m3_device_no_code)
             DeviceFlow.Reason.NO_TOKEN -> UiText.res(R.string.m3_device_no_token)
             DeviceFlow.Reason.NETWORK -> UiText.res(R.string.m3_device_connect_failed, failure.detail.orEmpty())
-            DeviceFlow.Reason.OTHER -> UiText.raw(failure.detail ?: "Unknown device flow error")
+            DeviceFlow.Reason.OTHER -> UiText.res(R.string.m3_device_unknown_error)
         }
     } ?: this.toUiText()

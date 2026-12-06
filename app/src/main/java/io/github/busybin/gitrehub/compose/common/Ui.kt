@@ -17,8 +17,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -61,7 +65,9 @@ import coil.compose.AsyncImage
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import io.github.busybin.gitrehub.R
+import io.github.busybin.gitrehub.core.net.ApiException
 import io.github.busybin.gitrehub.helper.OfflineStatus
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.time.Instant
 import java.util.Date
@@ -96,10 +102,142 @@ fun Throwable.toUiText(): UiText {
     }
 }
 
+/**
+ * Write-only error mapping: the codes a write can realistically hit, stated in plain language.
+ * [toUiText] covers reads and network conditions; this adds the write-specific HTTP answers so no
+ * screen shows a bare "HTTP 422" after a failed action. Every write ViewModel uses this one mapping.
+ */
+fun Throwable.writeError(): UiText {
+    val status = (this as? ApiException)?.error?.status
+    val raw = message.orEmpty()
+    // ApiException carries the status; a wrapped IOException only carries "HTTP <code>: ..." text.
+    val code = listOf(401, 403, 404, 405, 409, 422, 504).firstOrNull {
+        it == status || raw.contains("HTTP $it") || raw.contains(" $it:")
+    }
+    return when (code) {
+        401 -> UiText.res(R.string.m3_error_401)
+        403 -> UiText.res(R.string.m3_error_403)
+        404 -> UiText.res(R.string.m3_error_404)
+        405 -> UiText.res(R.string.m3_write_not_mergeable)
+        409 -> UiText.res(R.string.m3_write_conflict)
+        422 -> UiText.res(R.string.m3_write_rejected)
+        504 -> UiText.res(R.string.m3_error_offline)
+        else -> toUiText()
+    }
+}
+
+/** One-shot write result, produced by every write ViewModel and rendered by [WriteBanner]. */
+data class WriteMessage(val text: UiText, val error: Boolean)
+
+/**
+ * Single write banner: green on success, red on failure, auto-dismissed after four seconds.
+ * The matching thin progress bar is drawn by each screen while its `busy`/`acting` flow is true.
+ */
+@Composable
+fun WriteBanner(message: WriteMessage, onDismiss: () -> Unit) {
+    LaunchedEffect(message) {
+        delay(4000)
+        onDismiss()
+    }
+    val container = if (message.error) MaterialTheme.colorScheme.errorContainer
+    else MaterialTheme.colorScheme.secondaryContainer
+    val content = if (message.error) MaterialTheme.colorScheme.onErrorContainer
+    else MaterialTheme.colorScheme.onSecondaryContainer
+    Card(
+        colors = CardDefaults.cardColors(containerColor = container),
+        shape = LocalTokens.current.cardShape,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = if (message.error) Icons.Outlined.ErrorOutline else Icons.Outlined.TaskAlt,
+                contentDescription = null,
+                tint = content,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = if (message.error) {
+                    stringResource(R.string.m3_write_failed, message.text.render())
+                } else {
+                    message.text.render()
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = content,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.m3_done)) }
+        }
+    }
+}
+
 @Composable
 fun LoadingView(modifier: Modifier = Modifier) {
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         CircularProgressIndicator()
+    }
+}
+
+/**
+ * Slim banner shown when a refresh failed but cached rows are still on screen. Without it the stale
+ * rows looked like a successful load, which is how "pull to refresh, nothing changed" read.
+ */
+@Composable
+fun CachedContentBanner(onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Outlined.CloudOff,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.m3_offline_banner),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onRetry) {
+                Text(stringResource(R.string.m3_retry), style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+/**
+ * Footer for a paged list: a spinner while the next page loads, and a tappable retry when that page
+ * failed. Without the retry, a failed `loadMore` was indistinguishable from "no more rows".
+ */
+@Composable
+fun LoadMoreFooter(error: UiText?, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (error != null) {
+            TextButton(onClick = onRetry) {
+                Text(
+                    text = stringResource(R.string.m3_load_more_failed),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        } else {
+            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+        }
     }
 }
 
@@ -108,8 +246,7 @@ fun FailureView(
     message: UiText,
     modifier: Modifier = Modifier,
     onRetry: (() -> Unit)? = null,
-) {
-    Column(
+) {    Column(
         modifier = modifier
             .fillMaxSize()
             .padding(32.dp),

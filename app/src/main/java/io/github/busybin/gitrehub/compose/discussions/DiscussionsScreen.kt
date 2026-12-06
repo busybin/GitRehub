@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.busybin.gitrehub.R
+import io.github.busybin.gitrehub.compose.common.LoadMoreFooter
 import io.github.busybin.gitrehub.compose.common.Avatar
 import io.github.busybin.gitrehub.compose.common.EmptyView
 import io.github.busybin.gitrehub.compose.common.FailureView
@@ -76,6 +77,7 @@ fun DiscussionsScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val loadingMore by vm.loadingMore.collectAsStateWithLifecycle()
+    val loadMoreError by vm.loadMoreError.collectAsStateWithLifecycle()
     val hasMore by vm.hasMore.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val tokens = LocalTokens.current
@@ -134,14 +136,12 @@ fun DiscussionsScreen(
                         items(discussions, key = { it.number }) { discussion ->
                             DiscussionCard(discussion, onOpenDiscussion, onOpenUser)
                         }
-                        if (loadingMore) {
+                        if (loadingMore || loadMoreError != null) {
                             item {
-                                Box(
-                                    Modifier.fillMaxWidth().padding(16.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                                }
+                                LoadMoreFooter(
+                                    error = loadMoreError,
+                                    onRetry = { vm.retryLoadMore() },
+                                )
                             }
                         }
                     }

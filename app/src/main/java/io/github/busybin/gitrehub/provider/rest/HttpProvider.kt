@@ -45,6 +45,13 @@ object HttpProvider {
     }
 
     /**
+     * Client with **no authentication interceptor**: for absolute URLs taken from payloads (gist raw
+     * links and similar). [provideOkHttpClient] always attaches the session token by default, so a
+     * second client is the only way to guarantee no credential reaches a third-party host.
+     */
+    fun providePlainClient(): OkHttpClient = OkHttpClient.Builder().build()
+
+    /**
      * Client for large transfers (repository zipballs) and the parallel blob fallback.
      *
      * Deliberately **without** the disk cache: a 100 MB archive would evict every cached API answer

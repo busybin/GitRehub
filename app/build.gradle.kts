@@ -9,23 +9,13 @@ plugins {
 }
 
 fun loadConfig(): HashMap<String, String> {
-    val configs: HashMap<String, String> = HashMap()
-    // No third-party OAuth credentials are bundled. To use device-code login, create your own OAuth
-// Release signing is configured locally.
-    // GITHUB_SECRET. Token login alone needs nothing configured.
-    configs["GITHUB_CLIENT_ID"] = ""
-    configs["GITHUB_SECRET"] = ""
-// Release signing is configured locally.
-    if (inputFile.exists()) {
-// Release signing is configured locally.
-        inputFile.forEachLine {
-            val data = it.split("=")
-            if (data.size >= 2) configs[data[0].trim()] = data[1].trim()
-        }
-    } else {
-// Release signing is configured locally.
-    }
-    return configs
+    // Nothing credential-shaped lives in the repository or the build tree. Device-code login is
+    // opt-in through environment variables on the machine that builds; a client secret is never
+    // read or compiled into the APK, because anything shipped can be extracted.
+    return hashMapOf(
+        "GITHUB_CLIENT_ID" to (System.getenv("GITHUB_CLIENT_ID") ?: ""),
+        "OAUTH_REDIRECT_URL" to (System.getenv("OAUTH_REDIRECT_URL") ?: "gitrehub://login"),
+    )
 }
 
 val config = loadConfig()
@@ -34,8 +24,7 @@ val config = loadConfig()
 // given base URL and allow cleartext HTTP so the release build can be exercised on an emulator.
 val mockApi = (project.findProperty("gitrehub.mockApi") as String?)?.takeIf { it.isNotBlank() }
 
-// store externally signs the APK, so a package signed by us can never be installed over it.
-val storeBuild = (project.findProperty("gitrehub.store") as String?) in setOf("external", "external distribution")
+val storeBuild = (project.findProperty("gitrehub.store") as String?) == "external"
 
 // The release key is not in the repo, so only attach the signing config when the key is present.
 val releaseKeystore = rootProject.file("app/release-keystore.jks")
@@ -49,35 +38,40 @@ android {
         minSdk = (rootProject.findProperty("baseline.minSdk") as String).toInt()
         // Baseline pins targetSdk to 36 while compileSdk tracks 37.
         targetSdk = (rootProject.findProperty("baseline.targetSdk") as String).toInt()
-        versionCode = 7
+        versionCode = 8
         // Plain number, no "V" prefix, so stores and update checkers compare it directly; the release
         // tag equals the versionCode.
-        versionName = "7"
+        versionName = "8"
         buildConfigField("String", "GITHUB_APP_ID", "\"io.github.busybin.gitrehub\"")
         // OAuth callback; your own GitHub OAuth App must whitelist it. Only needed for the
         // device-code login flow (see README) — plain token login needs no OAuth app at all.
         buildConfigField("String", "OAUTH_REDIRECT_URL", "\"${config["OAUTH_REDIRECT_URL"] ?: "gitrehub://login"}\"")
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"${config["GITHUB_CLIENT_ID"]}\"")
-        buildConfigField("String", "GITHUB_SECRET", "\"${config["GITHUB_SECRET"]}\"")
+        // Empty on purpose: GithubConfigHelper still exposes the field, but no secret is bundled.
+        buildConfigField("String", "GITHUB_SECRET", "\"\"")
         buildConfigField("String", "REST_URL", "\"${mockApi ?: "https://api.github.com/"}\"")
-        // False in distribution builds: updates are managed by the store, not by an APK we ship.
+        // False in store builds: updates are managed by the store, not by an APK we ship.
         buildConfigField("boolean", "SELF_UPDATE", (!storeBuild).toString())
         manifestPlaceholders["usesCleartextTraffic"] = if (mockApi != null) "true" else "false"
         multiDexEnabled = true
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
-        // Release: app/release-keystore.jks is NOT in the repo (.gitignore) — provide your own, or set
-// Release signing is configured locally.
+        // Release: the keystore is not in the repo. Passwords and alias come from the build
+        // environment only; nothing credential-shaped is read from the working tree.
         create("release") {
             val keystore = releaseKeystore
             if (keystore.exists()) {
+                val storePassword = System.getenv("RELEASE_STORE_PASSWORD")
+                if (storePassword.isNullOrBlank()) {
+                    println("WARNING: RELEASE_STORE_PASSWORD is not set — release build cannot be signed.")
+                }
                 storeFile = keystore
-                storePassword = config["RELEASE_STORE_PASSWORD"]
-                keyPassword = config["RELEASE_STORE_PASSWORD"]
+                this.storePassword = storePassword ?: ""
+                keyPassword = System.getenv("RELEASE_KEY_PASSWORD") ?: storePassword ?: ""
                 // v3 covers key rotation and is the format modern Android checks first.
                 enableV3Signing = true
-                keyAlias = config["RELEASE_KEY_ALIAS"]
+                keyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: ""
             } else {
                 println("WARNING: app/release-keystore.jks not found — release builds will be unsigned.")
             }
@@ -125,6 +119,14 @@ android {
 
 dependencies {
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar"))))
+
+    // Offline translation (Bergamot via Foxlet). Not on Maven Central yet, so the AAR is vendored
+    // in app/libs; a local AAR carries no dependency metadata, hence the explicit coroutines
+    // dependency below (the SDK's suspend API needs it at compile time, not just transitively).
+    // The AAR is arm64-v8a only and declares minSdk 28: FoxletTranslator checks both at runtime and
+    // reports itself unavailable instead of raising the app's minSdk.
+    implementation(files("libs/foxlet-v0.5.0.aar"))
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     // The theme XML now uses framework themes only: appcompat / material / fragment / preference
     // and core-splashscreen were only there for the classic View UI and are gone.

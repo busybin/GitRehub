@@ -149,10 +149,11 @@ object GitHubApi {
         id: String,
         description: String,
         files: Map<String, String?>,
+        public: Boolean? = null,
     ): Gist = GitHubClient.send(
         "PATCH",
         "/gists/$id",
-        WriteBodies.gist(description, public = false, files = files),
+        WriteBodies.gist(description, public = public, files = files),
         Gist.serializer(),
     ).value
 

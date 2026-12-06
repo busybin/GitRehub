@@ -145,7 +145,7 @@ internal fun EventCard(
                         Spacer(Modifier.width(tokens.space2))
                     }
                     Text(
-                        text = actor ?: "unknown",
+                        text = actor ?: stringResource(R.string.m3_status_unknown),
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Medium,
                         color = actorColor,

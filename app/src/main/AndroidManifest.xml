@@ -3,6 +3,15 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:installLocation="auto">
 
+    <!--
+        Foxlet (offline translation) declares minSdk 28. Raising ours to 28 would drop Android 8
+        devices for a feature most users will not enable, so the library is admitted here and the
+        API-level check lives in FoxletTranslator.runtimeSupported(): below 28 that engine reports
+        itself unavailable and the UI offers the configurable service instead. arm64-v8a is checked
+        the same way, since the AAR ships only that ABI.
+    -->
+    <uses-sdk tools:overrideLibrary="io.github.yinvoker.foxlet" />
+
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- setPersisted() in NotificationSchedulerJobTask needs this to survive a reboot. -->

@@ -142,13 +142,30 @@ internal class ImageSlotDrawable(
         (labelPaint.descent() - labelPaint.ascent()).toInt()
 
     companion object {
-        /** Image not loaded yet: placeholder that also reserves the space. */
-        fun loading(context: Context, palette: MarkdownPalette, widthPx: Int): ImageSlotDrawable =
-            sized(context, palette, false, R.string.m3_image_loading, widthPx)
+        /**
+         * Image not loaded yet: placeholder that also reserves the space.
+         *
+         * When the tag declared a box, [heightPx] and [minWidthPx] keep the placeholder at that
+         * size: the old minimum of 140 dp turned a 22 px icon into a wide empty box.
+         */
+        fun loading(
+            context: Context,
+            palette: MarkdownPalette,
+            widthPx: Int,
+            heightPx: Int? = null,
+            minWidthPx: Int? = null,
+        ): ImageSlotDrawable =
+            sized(context, palette, false, R.string.m3_image_loading, widthPx, heightPx, minWidthPx)
 
         /** Load failed: show a placeholder instead of blank space. */
-        fun failed(context: Context, palette: MarkdownPalette, widthPx: Int): ImageSlotDrawable =
-            sized(context, palette, true, R.string.m3_image_failed, widthPx)
+        fun failed(
+            context: Context,
+            palette: MarkdownPalette,
+            widthPx: Int,
+            heightPx: Int? = null,
+            minWidthPx: Int? = null,
+        ): ImageSlotDrawable =
+            sized(context, palette, true, R.string.m3_image_failed, widthPx, heightPx, minWidthPx)
 
         /** Inline badge: a small pill sized to its alt text. */
         fun inline(
@@ -175,12 +192,17 @@ internal class ImageSlotDrawable(
             failed: Boolean,
             @androidx.annotation.StringRes label: Int,
             widthPx: Int,
+            heightPx: Int?,
+            minWidthPx: Int?,
         ): ImageSlotDrawable {
             val density = context.resources.displayMetrics.density
             val drawable = ImageSlotDrawable(context.getString(label), palette, failed, density)
-            val width = widthPx.coerceAtLeast((140f * density).toInt())
-            // Image-like aspect ratio: too short reads as a sliver, too tall makes the text jump.
-            val height = (width * 0.42f).coerceIn(96f * density, 220f * density).toInt()
+            val minimum = minWidthPx ?: (140f * density).toInt()
+            val width = widthPx.coerceAtLeast(minimum.coerceAtLeast(1))
+            // A declared height is exact; otherwise use an image-like ratio, short enough to read
+            // as a picture but not so tall that the text jumps when the bitmap arrives.
+            val height = heightPx?.coerceAtLeast(1)
+                ?: (width * 0.42f).coerceIn(96f * density, 220f * density).toInt()
             drawable.setBounds(0, 0, width, height)
             return drawable
         }

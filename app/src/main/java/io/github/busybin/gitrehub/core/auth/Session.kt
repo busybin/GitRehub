@@ -98,7 +98,7 @@ object Session {
         // A download belongs to the account that started it; stop it before the token changes.
         RepoPackSyncer.cancelAndJoin(silent = true)
         val previous = TokenStore.current()?.login
-        TokenStore.upsert(account, makeCurrent = true)
+        check(TokenStore.upsert(account, makeCurrent = true)) { "Could not save the account" }
         if (previous != null && previous != account.login) {
             clearOfflineCopies(previous)
             DraftQueue.clear()
@@ -128,7 +128,7 @@ object Session {
             token = token,
             scopes = response.scopes?.toList().orEmpty(),
         )
-        TokenStore.upsert(account, makeCurrent = true)
+        if (!TokenStore.upsert(account, makeCurrent = true)) return false
         TokenStore.forgetLegacyToken()
         HttpCache.clear()
         PrefGetter.token = token
@@ -172,6 +172,10 @@ object Session {
 
     /** Forgets a stored account; the current one can only be left through [logout]. */
     suspend fun removeAccount(login: String): Boolean {
+        // Same reason as switchTo/logout: a worker still writing into the pack directory would
+        // recreate it after the wipe, and recover() would then adopt the half-written pack back
+        // into the index for an account that is gone.
+        RepoPackSyncer.cancelAndJoin(silent = true)
         clearOfflineCopies(login)
         val removed = TokenStore.remove(login)
         // Removing the last account leaves the app signed out, and logout() will never run: wipe

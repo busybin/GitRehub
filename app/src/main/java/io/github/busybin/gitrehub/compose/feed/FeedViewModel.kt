@@ -1,11 +1,13 @@
 package io.github.busybin.gitrehub.compose.feed
 
 import androidx.lifecycle.viewModelScope
+import io.github.busybin.gitrehub.R
 import io.github.busybin.gitrehub.compose.common.PageResult
 import io.github.busybin.gitrehub.compose.common.PagedViewModel
 import io.github.busybin.gitrehub.compose.common.ReadState
 import io.github.busybin.gitrehub.compose.common.TabBadges
 import io.github.busybin.gitrehub.compose.common.ThreadKey
+import io.github.busybin.gitrehub.compose.common.UiText
 import io.github.busybin.gitrehub.core.auth.Session
 import io.github.busybin.gitrehub.core.model.Event
 import io.github.busybin.gitrehub.core.net.GitHubApi
@@ -35,6 +37,12 @@ class FeedViewModel : PagedViewModel<Event>() {
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    /** Transient feedback for a failed "mark all read"; the read state stays untouched on failure. */
+    private val _message = MutableStateFlow<UiText?>(null)
+    val message: StateFlow<UiText?> = _message.asStateFlow()
+
+    fun consumeMessage() { _message.value = null }
 
     /** Current login, used by the filter's source dimension (mine / actions on my repos). */
     private val _me = MutableStateFlow<String?>(null)
@@ -71,6 +79,12 @@ class FeedViewModel : PagedViewModel<Event>() {
 
         val received = receivedCall.await()
         val mine = mineCall.await()
+        // Offline or a broken API: all sources returned null. Returning an empty page here painted
+        // "you follow nobody / nothing happened", which is a business fact rather than an error —
+        // the failure state (and its retry) never appeared. Fail instead, so the screen says so.
+        if (page == 1 && received == null && mine == null && overviewCall?.await() == null) {
+            throw java.io.IOException("feed unavailable")
+        }
         val events = received?.value.orEmpty() + mine?.value.orEmpty()
         // A failed GraphQL round-trip must not drop the rows already painted from disk.
         val overview = overviewCall?.await()
@@ -141,6 +155,9 @@ class FeedViewModel : PagedViewModel<Event>() {
                 // watermark they reappeared unread on the next scroll/refresh.
                 ReadState.markAllBefore(System.currentTimeMillis())
                 TabBadges.setNotifications(0)
+            } else {
+                // Failure is not recorded; tell the user instead of silently doing nothing.
+                _message.value = UiText.res(R.string.m3_action_failed)
             }
             _busy.value = false
         }

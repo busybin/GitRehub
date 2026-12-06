@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import android.widget.Toast
 import androidx.compose.material.icons.outlined.Article
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -40,6 +39,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.busybin.gitrehub.R
+import io.github.busybin.gitrehub.compose.common.LoadMoreFooter
 import io.github.busybin.gitrehub.compose.common.Avatar
 import io.github.busybin.gitrehub.compose.common.EmptyView
 import io.github.busybin.gitrehub.compose.common.FailureView
@@ -73,8 +74,8 @@ import io.github.busybin.gitrehub.compose.common.LocalTokens
 import io.github.busybin.gitrehub.compose.common.MetaText
 import io.github.busybin.gitrehub.compose.common.Pill
 import io.github.busybin.gitrehub.compose.common.SkeletonList
+import io.github.busybin.gitrehub.compose.common.WriteBanner
 import io.github.busybin.gitrehub.compose.common.relativeTime
-import io.github.busybin.gitrehub.compose.common.render
 import io.github.busybin.gitrehub.core.model.WorkflowJob
 import io.github.busybin.gitrehub.core.model.WorkflowRun
 import io.github.busybin.gitrehub.helper.BrowserLauncher
@@ -94,6 +95,7 @@ fun ActionsScreen(owner: String, repo: String, onOpenLogs: (Long) -> Unit = {}) 
     val jobs by vm.jobs.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val loadingMore by vm.loadingMore.collectAsStateWithLifecycle()
+    val loadMoreError by vm.loadMoreError.collectAsStateWithLifecycle()
     val hasMore by vm.hasMore.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     KeepTopOnRefresh(listState, refreshing)
@@ -104,15 +106,6 @@ fun ActionsScreen(owner: String, repo: String, onOpenLogs: (Long) -> Unit = {}) 
     var showDispatch by rememberSaveable { mutableStateOf(false) }
     val acting by vm.acting.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    val messageText = message?.render()
-    LaunchedEffect(messageText) {
-        if (messageText != null) {
-            Toast.makeText(context, messageText, Toast.LENGTH_SHORT).show()
-            vm.consumeMessage()
-        }
-    }
-
     LaunchedEffect(owner, repo) { vm.setup(owner, repo) }
 
     val shouldLoadMore by remember {
@@ -128,6 +121,9 @@ fun ActionsScreen(owner: String, repo: String, onOpenLogs: (Long) -> Unit = {}) 
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxWidth()) {
+        // Shared write channel: thin bar while acting, green/red banner for four seconds.
+        if (acting != null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        message?.let { WriteBanner(it, onDismiss = { vm.consumeMessage() }) }
         val workflowList = (workflows as? LoadState.Ready)?.value.orEmpty()
         if (workflowList.isNotEmpty()) {
             LazyRow(
@@ -189,14 +185,12 @@ fun ActionsScreen(owner: String, repo: String, onOpenLogs: (Long) -> Unit = {}) 
                                     onOpenLogs = { onOpenLogs(run.id) },
                                 )
                             }
-                            if (loadingMore) {
+                            if (loadingMore || loadMoreError != null) {
                                 item {
-                                    Box(
-                                        Modifier.fillMaxWidth().padding(16.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                                    }
+                                    LoadMoreFooter(
+                                        error = loadMoreError,
+                                        onRetry = { vm.retryLoadMore() },
+                                    )
                                 }
                             }
                         }
@@ -325,6 +319,7 @@ private fun RunCard(
     onOpenLogs: () -> Unit,
 ) {
     var confirmRerun by remember { mutableStateOf(false) }
+    var confirmRerunFailed by remember { mutableStateOf(false) }
     var confirmCancel by remember { mutableStateOf(false) }
     val tokens = LocalTokens.current
     val context = LocalContext.current
@@ -414,7 +409,7 @@ private fun RunCard(
                                 Text(stringResource(R.string.m3_actions_rerun))
                             }
                             if (run.conclusion == "failure") {
-                                TextButton(onClick = onRerunFailed, enabled = !busy) {
+                                TextButton(onClick = { confirmRerunFailed = true }, enabled = !busy) {
                                     Icon(Icons.Outlined.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text(stringResource(R.string.m3_actions_rerun_failed))
@@ -451,6 +446,23 @@ private fun RunCard(
             },
             dismissButton = {
                 TextButton(onClick = { confirmRerun = false }) {
+                    Text(stringResource(R.string.m3_cancel))
+                }
+            },
+        )
+    }
+    if (confirmRerunFailed) {
+        AlertDialog(
+            onDismissRequest = { confirmRerunFailed = false },
+            title = { Text(stringResource(R.string.m3_actions_rerun_failed)) },
+            text = { Text(stringResource(R.string.m3_actions_rerun_failed_confirm)) },
+            confirmButton = {
+                TextButton(onClick = { confirmRerunFailed = false; onRerunFailed() }) {
+                    Text(stringResource(R.string.m3_actions_rerun_failed))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRerunFailed = false }) {
                     Text(stringResource(R.string.m3_cancel))
                 }
             },

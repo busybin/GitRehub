@@ -29,19 +29,29 @@ class BranchesViewModel : PagedViewModel<RefItem>() {
     private var owner: String = ""
     private var repo: String = ""
     private var kind: RefKind = RefKind.BRANCH
+    // The default branch is a property of the repository, not of a page: fetch it once per setup,
+    // otherwise every page turn issued another repo() call for the same answer.
+    private var defaultBranch: String? = null
+    private var defaultBranchLoaded = false
 
     fun setup(owner: String, repo: String, kind: RefKind) {
         if (this.owner == owner && this.repo == repo && this.kind == kind) return
         this.owner = owner
         this.repo = repo
         this.kind = kind
+        defaultBranch = null
+        defaultBranchLoaded = false
         refresh()
     }
 
     override suspend fun fetch(page: Int): PageResult<RefItem> {
         if (owner.isBlank() || repo.isBlank()) return PageResult(emptyList(), false)
-        // Only needed to mark the default branch in the list; a failure must not kill the screen.
-        val defaultBranch = runCatching { GitHubApi.repo(owner, repo).defaultBranch }.getOrNull()
+        // Only the branch list marks the default branch. A failure must not kill the screen, and is
+        // cached too so an unreachable repo() is not retried on every page.
+        if (kind == RefKind.BRANCH && !defaultBranchLoaded) {
+            defaultBranch = runCatching { GitHubApi.repo(owner, repo).defaultBranch }.getOrNull()
+            defaultBranchLoaded = true
+        }
         return when (kind) {
             RefKind.BRANCH -> {
                 val response = GitHubApi.branches(owner, repo, page)

@@ -329,7 +329,13 @@ object RepoPacks {
         val dirs = root.listFiles()?.filter { it.isDirectory }.orEmpty()
         dirs.filter { it.name.endsWith(STAGING_SUFFIX) }.forEach { staging ->
             val target = File(root, staging.name.removeSuffix(STAGING_SUFFIX))
-            val complete = File(staging, "meta.json").isFile && File(staging, "files").isDirectory
+            // "Complete" means everything the readers need, not just a meta file: finish() writes
+            // meta.json first and tree.json a step later, so a process killed in between left a
+            // staging directory that passed the old two-file test and was published as a pack whose
+            // code browser shows an empty tree forever.
+            val complete = File(staging, "meta.json").isFile &&
+                File(staging, "files").isDirectory &&
+                File(staging, "tree.json").isFile
             when {
                 !complete -> runCatching { staging.deleteRecursively() }
                 target.exists() -> runCatching { staging.deleteRecursively() }
@@ -351,6 +357,9 @@ object RepoPacks {
         val orphans = root.listFiles()?.filter {
             it.isDirectory && !it.name.endsWith(STAGING_SUFFIX) && !it.name.endsWith(BACKUP_SUFFIX)
         }.orEmpty().mapNotNull { dir ->
+            // Same completeness bar as the staging pass: a directory without tree.json is not a
+            // usable pack, and adopting it would put a permanently empty tree into the list.
+            if (!File(dir, "tree.json").isFile) return@mapNotNull null
             runCatching {
                 json.decodeFromString(RepoPackMeta.serializer(), File(dir, "meta.json").readText())
             }.getOrNull()

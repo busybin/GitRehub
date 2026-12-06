@@ -6,7 +6,7 @@
 /.idea/
 /app/build/
 /app/debug/
-// Release signing is configured locally.
+/app/secrets.properties
 /app/release-keystore.jks
 
 # local build artefacts

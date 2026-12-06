@@ -16,6 +16,12 @@ data class MarkdownPalette(
     @ColorInt val quote: Int,
     @ColorInt val divider: Int,
     val codeColors: MarkdownCodeColors = MarkdownCodeColors.None,
+    /**
+     * Text of a translation appended under its source paragraph. Secondary on purpose: the
+     * translation must read as an addition, not replace what the author wrote.
+     * Kept last with a default so existing positional call sites keep compiling.
+     */
+    @ColorInt val textSecondary: Int = text,
 )
 
 /** Token colors for fenced code blocks; [None] means no highlighting. */

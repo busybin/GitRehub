@@ -70,6 +70,20 @@ class RepoPackSyncService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /**
+     * Android 15 caps `dataSync` foreground services at six hours per day and then calls this.
+     * Without the override the service keeps running into the grace window and the app is ANR'd;
+     * stopping ourselves loses nothing, because the queue resumes from the next sync trigger.
+     */
+    override fun onTimeout(startId: Int) {
+        RepoPackSyncer.cancelAll(silent = true)
+        stopSelf(startId)
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        onTimeout(startId)
+    }
+
     private fun build(state: RepoPackSyncer.State): Notification {
         val task = state.running ?: state.queued.firstOrNull()
         val fullName = task?.fullName.orEmpty()

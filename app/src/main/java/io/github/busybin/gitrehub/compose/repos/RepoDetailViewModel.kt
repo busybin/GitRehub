@@ -6,6 +6,7 @@ import io.github.busybin.gitrehub.App
 import io.github.busybin.gitrehub.R
 import io.github.busybin.gitrehub.compose.common.LoadState
 import io.github.busybin.gitrehub.compose.common.RecentRepos
+import io.github.busybin.gitrehub.compose.common.toUiText
 import io.github.busybin.gitrehub.compose.common.RepoSeen
 import io.github.busybin.gitrehub.core.offline.RepoPackOptions
 import io.github.busybin.gitrehub.core.offline.RepoPackPrefs
@@ -83,6 +84,9 @@ class RepoDetailViewModel : ViewModel() {
         viewModelScope.launch {
             val result = runCatching { fetch() }
             result.onSuccess { _state.value = LoadState.Ready(it) }
+            // Keep the old rows, but say the refresh failed: otherwise pull-to-refresh just stopped
+            // spinning with no sign of what happened.
+            result.onFailure { _message.value = it.toUiText() }
             _refreshing.value = false
         }
     }

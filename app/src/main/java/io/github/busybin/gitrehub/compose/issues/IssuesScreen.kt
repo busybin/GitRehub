@@ -36,6 +36,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -66,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.busybin.gitrehub.R
+import io.github.busybin.gitrehub.compose.common.LoadMoreFooter
 import io.github.busybin.gitrehub.compose.common.AsyncContent
 import io.github.busybin.gitrehub.compose.common.ConfirmDialog
 import io.github.busybin.gitrehub.compose.common.EmptyView
@@ -158,6 +160,7 @@ private fun IssuesList(
     val state by vm.state.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val loadingMore by vm.loadingMore.collectAsStateWithLifecycle()
+    val loadMoreError by vm.loadMoreError.collectAsStateWithLifecycle()
     val hasMore by vm.hasMore.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val query by vm.query.collectAsStateWithLifecycle()
@@ -165,6 +168,7 @@ private fun IssuesList(
     var showFilters by rememberSaveable { mutableStateOf(false) }
     val bulkBusy by vm.bulkBusy.collectAsStateWithLifecycle()
     val bulkMessage by vm.message.collectAsStateWithLifecycle()
+    val canCreate by vm.canCreate.collectAsStateWithLifecycle()
     var checked by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var showLabelPicker by remember { mutableStateOf(false) }
     var confirmBulkClose by remember { mutableStateOf(false) }
@@ -260,7 +264,26 @@ private fun IssuesList(
                             Modifier.fillMaxWidth().padding(32.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(stringResource(R.string.m3_no_content), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            // A page can come back empty while upstream still has rows (the issues
+                            // endpoint interleaves pull requests, which are filtered out here). Offer
+                            // the next page instead of claiming the list is over.
+                            if (hasMore) {
+                                if (loadingMore) {
+                                    CircularProgressIndicator(
+                                        Modifier.size(22.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    OutlinedButton(onClick = { vm.loadMore() }) {
+                                        Text(stringResource(R.string.m3_load_more))
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    stringResource(R.string.m3_no_content),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                         return@AsyncContent
                     }
@@ -291,12 +314,12 @@ private fun IssuesList(
                                 },
                             )
                         }
-                        if (loadingMore) {
+                        if (loadingMore || loadMoreError != null) {
                             item {
-                                Box(
-                                    Modifier.fillMaxWidth().padding(16.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) { CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) }
+                                LoadMoreFooter(
+                                    error = loadMoreError,
+                                    onRetry = { vm.retryLoadMore() },
+                                )
                             }
                         }
                     }
@@ -323,8 +346,9 @@ private fun IssuesList(
                     .padding(12.dp),
             )
         }
-        // New-issue FAB only makes sense on the issues tab; a PR cannot be created from here.
-        if (onNewIssue != null && kind == IssueKind.ISSUE && checked.isEmpty()) {
+        // New-issue FAB only makes sense on the issues tab, and only when this account may write
+        // to a repo that actually has issues enabled; a read-only visitor gets no dead button.
+        if (onNewIssue != null && canCreate && kind == IssueKind.ISSUE && checked.isEmpty()) {
             FloatingActionButton(
                 onClick = onNewIssue,
                 modifier = Modifier

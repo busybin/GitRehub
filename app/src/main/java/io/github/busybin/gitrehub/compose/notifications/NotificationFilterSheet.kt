@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.busybin.gitrehub.R
+import io.github.busybin.gitrehub.compose.common.LocalTokens
 
 /**
  * Notifications filter sheet. Must be hosted in the page content, not the Scaffold top bar:
@@ -36,20 +37,21 @@ import io.github.busybin.gitrehub.R
 @Composable
 fun NotificationFilterSheet(onDismiss: () -> Unit) {
     val filter by NotificationFilterPrefs.filter.collectAsStateWithLifecycle()
+    val tokens = LocalTokens.current
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 24.dp),
+                .padding(horizontal = tokens.pagePadding + tokens.space1)
+                .padding(bottom = tokens.space6),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = stringResource(R.string.m3_notif_filter_title),
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(
@@ -76,14 +78,14 @@ fun NotificationFilterSheet(onDismiss: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(tokens.space2))
             NotifChipFlow(
                 options = NotificationReasonGroup.entries,
                 isSelected = { it in filter.reasons },
                 labelRes = NotificationReasonGroup::labelRes,
             ) { NotificationFilterPrefs.toggleReason(it) }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(tokens.pagePadding + tokens.space1))
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                 TextButton(onClick = onDismiss) { Text(stringResource(R.string.m3_done)) }
             }
@@ -93,9 +95,10 @@ fun NotificationFilterSheet(onDismiss: () -> Unit) {
 
 @Composable
 private fun NotifSectionTitle(text: String) {
-    Spacer(Modifier.height(16.dp))
-    Text(text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-    Spacer(Modifier.height(6.dp))
+    val tokens = LocalTokens.current
+    Spacer(Modifier.height(tokens.space4))
+    Text(text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+    Spacer(Modifier.height(tokens.space2))
 }
 
 /** Auto-wrapping row of single/multi-select chips; a copy of the one in feed/FeedFilterSheet.kt. */

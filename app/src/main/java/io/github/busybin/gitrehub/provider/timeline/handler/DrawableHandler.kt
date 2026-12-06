@@ -11,11 +11,18 @@ import io.github.busybin.gitrehub.helper.rendering.SpannableBuilder.Companion.bu
 import io.github.busybin.gitrehub.provider.scheme.SchemeParser
 import io.github.busybin.gitrehub.provider.timeline.MarkdownPalette
 import io.github.busybin.gitrehub.provider.timeline.handler.drawable.DrawableGetter
+import io.github.busybin.gitrehub.provider.timeline.handler.drawable.ImageHints
 import net.nightwhistler.htmlspanner.TagNodeHandler
 import org.htmlcleaner.ContentNode
 import org.htmlcleaner.TagNode
 
-/** `<img>`: a Coil-backed image span, or a tappable "Image" label when auto-loading is off. */
+/**
+ * `<img>`: a Coil-backed image span, or a tappable "Image" label when auto-loading is off.
+ *
+ * Whether the image is an SVG is **not** decided here. The URL shape is not a reliable signal
+ * (camo hides the original behind a hex segment, shields.io URLs carry no `.svg`, GitHub Actions
+ * badges append a query), so the decision moved to [DrawableGetter], which reads the bytes.
+ */
 class DrawableHandler(
     private val textView: TextView?,
     private val width: Int,
@@ -44,13 +51,20 @@ class DrawableHandler(
         }
         val spanStart = builder.length
         builder.append("\uFFFC")
+        // The tag's width/height/style is the only trustworthy display size: READMEs use it to
+        // keep avatars and sponsor logos small, and ignoring it made every image one screen wide.
+        val hints = ImageHints.fromAttributes(
+            width = node.getAttributeByName("width"),
+            height = node.getAttributeByName("height"),
+            style = node.getAttributeByName("style"),
+        )
         val image = DrawableGetter(
             textView,
             width,
             palette,
-            vector = isVector(node, src),
             inline = inline,
             alt = alt.ifBlank { null },
+            hints = hints,
         ).getDrawable(src)
         builder.setSpan(ImageSpan(image), spanStart, spanStart + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         if (onImageClick != null && !linksElsewhere(node)) {
@@ -87,31 +101,6 @@ class DrawableHandler(
         }
         scan(parent)
         return images > 1 || text
-    }
-
-    /** shields.io badges reach us through camo, which keeps the original URL in a data attribute. */
-    private fun isVector(node: TagNode, src: String): Boolean =
-        sequenceOf(node.getAttributeByName("data-canonical-src"), src)
-            .filterNotNull()
-            .map { original(it) ?: it }
-            .any { it.endsWith(".svg", ignoreCase = true) || svgHost(it) }
-
-    /** Camo serves the original URL hex-encoded under its hash, which is where shields.io shows up. */
-    private fun original(url: String): String? {
-        val segment = url.substringBefore('#').substringBefore('?').substringAfterLast('/')
-        if (segment.length < 16 || segment.length % 2 != 0) return null
-        if (segment.any { it !in "0123456789abcdefABCDEF" }) return null
-        val decoded = runCatching {
-            segment.chunked(2).map { it.toInt(16).toChar() }.joinToString("")
-        }.getOrNull() ?: return null
-        return decoded.takeIf { it.startsWith("http") }
-    }
-
-    /** These hosts always answer with SVG, even when the URL has no .svg extension. */
-    private fun svgHost(url: String): Boolean {
-        val host = url.substringAfter("://").substringBefore('/').substringBefore(':').lowercase()
-        return host == "img.shields.io" || host == "badgen.net" || host == "flat.badgen.net" ||
-            host == "badge.fury.io" || host == "img.badgesize.io"
     }
 
     /** True when the image is wrapped in a link to a different target (a badge): the link wins. */

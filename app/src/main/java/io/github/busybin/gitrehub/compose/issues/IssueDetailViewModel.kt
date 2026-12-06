@@ -6,8 +6,9 @@ import androidx.lifecycle.viewModelScope
 import io.github.busybin.gitrehub.R
 import io.github.busybin.gitrehub.compose.common.LoadState
 import io.github.busybin.gitrehub.compose.common.UiText
+import io.github.busybin.gitrehub.compose.common.WriteMessage
 import io.github.busybin.gitrehub.compose.common.launchLoad
-import io.github.busybin.gitrehub.compose.common.toUiText
+import io.github.busybin.gitrehub.compose.common.writeError
 import io.github.busybin.gitrehub.core.auth.Session
 import io.github.busybin.gitrehub.core.model.Comment
 import io.github.busybin.gitrehub.core.model.Issue
@@ -62,9 +63,6 @@ sealed interface ReactionTarget {
     data class IssueLevel(val number: Int) : ReactionTarget
     data class CommentLevel(val commentId: Long) : ReactionTarget
 }
-
-/** One-shot write result shown to the user (green on success, red on failure). */
-data class WriteMessage(val text: UiText, val error: Boolean)
 
 data class IssueDetailData(
     val issue: Issue,
@@ -202,7 +200,7 @@ class IssueDetailViewModel : ViewModel() {
                         error = true,
                     )
                 } else {
-                    _message.value = WriteMessage(writeError(it), error = true)
+                    _message.value = WriteMessage(it.writeError(), error = true)
                 }
             }
         }
@@ -247,7 +245,11 @@ class IssueDetailViewModel : ViewModel() {
         }
     }
 
-    /** Manage drawer save: compare the selection with current values and send only the requests that differ. */
+    /**
+     * Manage drawer save: send only the requests that differ, one at a time. Each call is isolated so
+     * a failed label update cannot silently drop the assignee/milestone changes after it; a partial
+     * result keeps the sheet open, reports what landed and always forces a silent reload.
+     */
     fun applyManagement(
         owner: String,
         repo: String,
@@ -258,21 +260,55 @@ class IssueDetailViewModel : ViewModel() {
         milestoneNumber: Int?,
         milestoneChanged: Boolean,
         locked: Boolean,
+        onSuccess: (() -> Unit)? = null,
     ) {
+        if (_busy.value) return
         val currentLabels = current.labels.mapNotNull { it.name }
         val currentAssignees = current.assignees.mapNotNull { it.login }
             .ifEmpty { listOfNotNull(current.assignee?.login) }
-
-        write(owner, repo, number, UiText.res(R.string.m3_write_updated_done)) {
-            if (currentLabels.toSet() != labels.toSet()) {
-                GitHubApi.setIssueLabels(owner, repo, number, labels)
+        val add = assignees - currentAssignees.toSet()
+        val remove = currentAssignees - assignees.toSet()
+        val steps = mutableListOf<Pair<String, suspend () -> Unit>>()
+        if (currentLabels.toSet() != labels.toSet()) {
+            steps += "labels" to { GitHubApi.setIssueLabels(owner, repo, number, labels) }
+        }
+        if (add.isNotEmpty()) {
+            steps += "assignees" to { GitHubApi.addAssignees(owner, repo, number, add.toList()) }
+        }
+        if (remove.isNotEmpty()) {
+            steps += "assignees" to { GitHubApi.removeAssignees(owner, repo, number, remove.toList()) }
+        }
+        if (milestoneChanged) {
+            steps += "milestone" to { GitHubApi.setIssueMilestone(owner, repo, number, milestoneNumber) }
+        }
+        if (locked != current.locked) {
+            steps += "lock" to { GitHubApi.lockIssue(owner, repo, number, locked) }
+        }
+        if (steps.isEmpty()) {
+            _message.value = WriteMessage(UiText.res(R.string.m3_write_updated_done), error = false)
+            onSuccess?.invoke()
+            return
+        }
+        _busy.value = true
+        viewModelScope.launch {
+            var applied = 0
+            var failed = false
+            for ((_, step) in steps) {
+                val result = runCatching { withContext(Dispatchers.IO) { step() } }
+                if (result.isSuccess) applied++ else failed = true
             }
-            val add = assignees - currentAssignees.toSet()
-            val remove = currentAssignees - assignees.toSet()
-            if (add.isNotEmpty()) GitHubApi.addAssignees(owner, repo, number, add.toList())
-            if (remove.isNotEmpty()) GitHubApi.removeAssignees(owner, repo, number, remove.toList())
-            if (milestoneChanged) GitHubApi.setIssueMilestone(owner, repo, number, milestoneNumber)
-            if (locked != current.locked) GitHubApi.lockIssue(owner, repo, number, locked)
+            _busy.value = false
+            // Never show Loading here: the sheet may have made some changes, so refresh in place.
+            refresh(owner, repo, number)
+            if (!failed) {
+                _message.value = WriteMessage(UiText.res(R.string.m3_write_updated_done), error = false)
+                onSuccess?.invoke()
+            } else {
+                _message.value = WriteMessage(
+                    UiText.res(R.string.m3_write_manage_partial, applied, steps.size),
+                    error = true,
+                )
+            }
         }
     }
 
@@ -384,15 +420,16 @@ class IssueDetailViewModel : ViewModel() {
             ?: return
         write(owner, repo, number, UiText.res(R.string.m3_reaction_done)) {
             val login = _myLogin.value
-            val mine = runCatching {
-                when (target) {
-                    is ReactionTarget.IssueLevel ->
-                        GitHubApi.issueReactions(owner, repo, target.number, kind.api)
+            // The GET is the source of truth. Do NOT swallow its failure: an offline/auth error must
+            // reach writeError instead of being read as "not reacted" and turning into a POST.
+            val listing = when (target) {
+                is ReactionTarget.IssueLevel ->
+                    GitHubApi.issueReactions(owner, repo, target.number, kind.api)
 
-                    is ReactionTarget.CommentLevel ->
-                        GitHubApi.issueCommentReactions(owner, repo, target.commentId, kind.api)
-                }.value.firstOrNull { it.user?.login.equals(login, ignoreCase = true) }
-            }.getOrNull()
+                is ReactionTarget.CommentLevel ->
+                    GitHubApi.issueCommentReactions(owner, repo, target.commentId, kind.api)
+            }
+            val mine = listing.value.firstOrNull { it.user?.login.equals(login, ignoreCase = true) }
 
             if (mine != null) {
                 GitHubApi.deleteReaction(mine.id)
@@ -435,16 +472,9 @@ class IssueDetailViewModel : ViewModel() {
                 // Reload so new comments appear and the state pill updates.
                 refresh(owner, repo, number)
             }.onFailure {
-                _message.value = WriteMessage(writeError(it), error = true)
+                _message.value = WriteMessage(it.writeError(), error = true)
             }
         }
-    }
-
-    private fun writeError(t: Throwable): UiText = when ((t as? ApiException)?.error?.status) {
-        405 -> UiText.res(R.string.m3_write_not_mergeable)
-        409 -> UiText.res(R.string.m3_write_conflict)
-        422 -> UiText.res(R.string.m3_write_rejected)
-        else -> t.toUiText()
     }
 
     private suspend fun fetch(owner: String, repo: String, number: Int): IssueDetailData {

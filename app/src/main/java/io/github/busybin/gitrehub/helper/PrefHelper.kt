@@ -54,6 +54,8 @@ object PrefHelper {
 
     fun getBoolean(key: String): Boolean = mmkv().getBoolean(typed<Boolean>(key), false)
 
+    fun getBoolean(key: String, default: Boolean): Boolean = mmkv().getBoolean(typed<Boolean>(key), default)
+
     fun getInt(key: String): Int = mmkv().getInt(typed<Int>(key), 0)
 
     fun getFloat(key: String): Float = mmkv().getFloat(typed<Float>(key), 0f)

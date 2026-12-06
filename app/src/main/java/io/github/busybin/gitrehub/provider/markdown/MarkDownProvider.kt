@@ -49,8 +49,14 @@ object MarkDownProvider {
         outline: MutableList<OutlineSection>? = null,
     ) {
         if (isEmpty(markdown)) return
-        // A broken document should still show something: fall back to the raw text.
-        val html = runCatching { markdownToHtml(markdown!!) }.getOrDefault(markdown!!)
+        // A broken document should still show something readable. Feeding the raw Markdown to the
+        // HTML parser was worse than showing nothing: `#` and `**` stayed visible, table pipes
+        // collapsed into one line, and <img> in the source was treated as a real tag. Escape it and
+        // keep the line breaks instead.
+        val html = runCatching { markdownToHtml(markdown!!) }.getOrElse { error ->
+            android.util.Log.w("MarkDownProvider", "markdown parse failed, showing plain text", error)
+            markdown!!.escapeAsHtmlParagraphs()
+        }
         HtmlHelper.htmlIntoTextView(
             textView,
             html,
@@ -73,3 +79,13 @@ object MarkDownProvider {
     fun markdownToHtml(markdown: String): String =
         renderer.render(parser.parse(markdown))
 }
+
+/**
+ * Minimal escaping for the parse-failure fallback: entities first, then line breaks. Deliberately
+ * not a Markdown renderer — the goal is readable text, not a second parser.
+ */
+private fun String.escapeAsHtmlParagraphs(): String = this
+    .replace("&", "&amp;")
+    .replace("<", "&lt;")
+    .replace(">", "&gt;")
+    .replace("\n", "<br>")

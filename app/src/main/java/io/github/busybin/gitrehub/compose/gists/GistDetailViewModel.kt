@@ -7,6 +7,7 @@ import io.github.busybin.gitrehub.compose.common.LoadState
 import io.github.busybin.gitrehub.compose.common.UiText
 import io.github.busybin.gitrehub.compose.common.launchLoad
 import io.github.busybin.gitrehub.compose.common.toUiText
+import io.github.busybin.gitrehub.compose.common.writeError
 import io.github.busybin.gitrehub.core.auth.Session
 import io.github.busybin.gitrehub.core.model.Gist
 import io.github.busybin.gitrehub.core.model.GistComment
@@ -135,7 +136,7 @@ class GistDetailViewModel : ViewModel() {
             result.onSuccess {
                 _comments.value = runCatching { GitHubApi.gistComments(id, 1).value }
                     .getOrDefault(_comments.value)
-            }.onFailure { _message.value = it.toUiText() }
+            }.onFailure { _message.value = it.writeError() }
         }
     }
 }

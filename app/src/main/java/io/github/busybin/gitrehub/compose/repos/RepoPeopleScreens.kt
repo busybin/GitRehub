@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.busybin.gitrehub.R
+import io.github.busybin.gitrehub.compose.common.LoadMoreFooter
 import io.github.busybin.gitrehub.compose.common.AsyncContent
 import io.github.busybin.gitrehub.compose.common.Avatar
 import io.github.busybin.gitrehub.compose.common.CompactButton
@@ -140,6 +141,8 @@ fun StargazersScreen(owner: String, repo: String, onOpenUser: (String) -> Unit) 
         refreshing = vm.refreshing.collectAsStateWithLifecycle().value,
         hasMore = vm.hasMore.collectAsStateWithLifecycle().value,
         loadingMore = vm.loadingMore.collectAsStateWithLifecycle().value,
+        loadMoreError = vm.loadMoreError.collectAsStateWithLifecycle().value,
+        onRetryLoadMore = { vm.retryLoadMore() },
         onRefresh = { vm.refresh() },
         onLoadMore = { vm.loadMore() },
         emptyText = stringResource(R.string.m3_no_stargazers),
@@ -157,6 +160,8 @@ fun ContributorsScreen(owner: String, repo: String, onOpenUser: (String) -> Unit
         refreshing = vm.refreshing.collectAsStateWithLifecycle().value,
         hasMore = vm.hasMore.collectAsStateWithLifecycle().value,
         loadingMore = vm.loadingMore.collectAsStateWithLifecycle().value,
+        loadMoreError = vm.loadMoreError.collectAsStateWithLifecycle().value,
+        onRetryLoadMore = { vm.retryLoadMore() },
         onRefresh = { vm.refresh() },
         onLoadMore = { vm.loadMore() },
         emptyText = stringResource(R.string.m3_no_contributors),
@@ -200,6 +205,8 @@ fun WatchersScreen(owner: String, repo: String, onOpenUser: (String) -> Unit) {
         refreshing = vm.refreshing.collectAsStateWithLifecycle().value,
         hasMore = vm.hasMore.collectAsStateWithLifecycle().value,
         loadingMore = vm.loadingMore.collectAsStateWithLifecycle().value,
+        loadMoreError = vm.loadMoreError.collectAsStateWithLifecycle().value,
+        onRetryLoadMore = { vm.retryLoadMore() },
         onRefresh = { vm.refresh() },
         onLoadMore = { vm.loadMore() },
         emptyText = stringResource(R.string.m3_no_watchers),
@@ -214,8 +221,10 @@ private fun UserList(
     refreshing: Boolean,
     hasMore: Boolean,
     loadingMore: Boolean,
+    loadMoreError: io.github.busybin.gitrehub.compose.common.UiText?,
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
+    onRetryLoadMore: () -> Unit,
     emptyText: String,
     showContributions: Boolean = false,
     onOpenUser: (String) -> Unit,
@@ -248,11 +257,12 @@ private fun UserList(
                 items(users, key = { it.id }) { user ->
                     UserRow(user, showContributions) { onOpenUser(user.login) }
                 }
-                if (loadingMore) {
+                if (loadingMore || loadMoreError != null) {
                     item {
-                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                        }
+                        LoadMoreFooter(
+                            error = loadMoreError,
+                            onRetry = onRetryLoadMore,
+                        )
                     }
                 }
             }
@@ -300,6 +310,7 @@ fun ForksScreen(owner: String, repo: String, onOpenRepo: (String) -> Unit) {
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val hasMore by vm.hasMore.collectAsStateWithLifecycle()
     val loadingMore by vm.loadingMore.collectAsStateWithLifecycle()
+    val loadMoreError by vm.loadMoreError.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val tokens = LocalTokens.current
 
@@ -330,11 +341,12 @@ fun ForksScreen(owner: String, repo: String, onOpenRepo: (String) -> Unit) {
                 items(forks, key = { it.id }) { fork ->
                     RepoCard(repo = fork, onOpenRepo = onOpenRepo)
                 }
-                if (loadingMore) {
+                if (loadingMore || loadMoreError != null) {
                     item {
-                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                        }
+                        LoadMoreFooter(
+                            error = loadMoreError,
+                            onRetry = { vm.retryLoadMore() },
+                        )
                     }
                 }
             }

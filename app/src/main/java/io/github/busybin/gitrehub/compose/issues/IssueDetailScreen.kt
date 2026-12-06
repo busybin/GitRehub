@@ -83,6 +83,7 @@ import io.github.busybin.gitrehub.compose.common.ConfirmDialog
 import io.github.busybin.gitrehub.compose.common.EditSheet
 import io.github.busybin.gitrehub.compose.common.LoadState
 import io.github.busybin.gitrehub.compose.common.LinkCopyDialog
+import io.github.busybin.gitrehub.compose.common.LocalTokens
 import io.github.busybin.gitrehub.compose.common.MarkdownText
 import io.github.busybin.gitrehub.compose.common.ThreadKey
 import io.github.busybin.gitrehub.compose.common.ThreadSeen
@@ -90,6 +91,8 @@ import io.github.busybin.gitrehub.compose.common.MetaText
 import io.github.busybin.gitrehub.compose.common.Pill
 import io.github.busybin.gitrehub.compose.common.PrintSupport
 import io.github.busybin.gitrehub.compose.common.UiText
+import io.github.busybin.gitrehub.compose.common.WriteBanner
+import io.github.busybin.gitrehub.compose.common.WriteMessage
 import io.github.busybin.gitrehub.compose.common.relativeTime
 import io.github.busybin.gitrehub.compose.common.render
 import io.github.busybin.gitrehub.compose.common.repoBlobBaseUrl
@@ -100,7 +103,6 @@ import io.github.busybin.gitrehub.core.model.PullRequest
 import io.github.busybin.gitrehub.core.model.Reactions
 import io.github.busybin.gitrehub.core.model.Commit
 import io.github.busybin.gitrehub.helper.BrowserLauncher
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -155,13 +157,7 @@ fun IssueDetailScreen(
         if (showManage || showReviewers) vm.loadOptions(owner, repo)
     }
 
-    // Let the banner fade away instead of requiring a tap.
-    LaunchedEffect(message) {
-        if (message != null) {
-            delay(4000)
-            vm.consumeMessage()
-        }
-    }
+    // The banner owns its four-second lifetime; no screen-level timer needed.
 
     Column(Modifier.fillMaxWidth()) {
         if (busy) {
@@ -173,6 +169,7 @@ fun IssueDetailScreen(
             state = state,
             onRetry = { vm.load(owner, repo, number, force = true) },
         ) { data ->
+            val tokens = LocalTokens.current
             val issue = data.issue
             val pr = data.pullRequest
             // Permissions come from `GET /repos/{o}/{r}`: on someone else's repository the write
@@ -207,20 +204,20 @@ fun IssueDetailScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxWidth(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(tokens.listPadding),
+                verticalArrangement = Arrangement.spacedBy(tokens.space3),
             ) {
                 if (data.localOnly) {
                     item {
                         androidx.compose.material3.Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = tokens.cardShape,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
                                 text = stringResource(R.string.m3_issue_offline_banner),
                                 style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(12.dp),
+                                modifier = Modifier.padding(tokens.cardPadding),
                             )
                         }
                     }
@@ -298,16 +295,16 @@ fun IssueDetailScreen(
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                         ),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = tokens.cardShape,
                     ) {
-                        Column(Modifier.padding(14.dp)) {
+                        Column(Modifier.padding(tokens.cardPadding)) {
                             CommentHeader(
                                 login = issue.user?.login,
                                 avatar = issue.user?.avatarUrl,
                                 time = issue.createdAt,
                                 association = null,
                             )
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(tokens.space3))
                             if (issue.body.isNullOrBlank()) {
                                 Text(
                                     stringResource(R.string.m3_issue_no_body),
@@ -623,10 +620,12 @@ fun IssueDetailScreen(
                 onRetryOptions = { vm.loadOptions(owner, repo, force = true) },
                 onDismiss = { showManage = false },
                 onSave = { labels, assignees, milestone, milestoneChanged, locked ->
-                    showManage = false
+                    // Keep the selection until every diff really went through; on a partial
+                    // failure the sheet stays open so the remaining changes can be retried.
                     vm.applyManagement(
                         owner, repo, number, data.issue,
                         labels, assignees, milestone, milestoneChanged, locked,
+                        onSuccess = { showManage = false },
                     )
                 },
             )
@@ -859,9 +858,10 @@ private fun ReactionChip(
     enabled: Boolean,
     onToggle: () -> Unit,
 ) {
+    val tokens = LocalTokens.current
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
+            .clip(tokens.cardShape)
             .background(
                 if (mine) MaterialTheme.colorScheme.secondaryContainer
                 else MaterialTheme.colorScheme.surfaceContainerHigh
@@ -905,6 +905,7 @@ private fun ManageSheet(
     onDismiss: () -> Unit,
     onSave: (List<String>, List<String>, Int?, Boolean, Boolean) -> Unit,
 ) {
+    val tokens = LocalTokens.current
     val allLabels = remember(options.labels) { options.labels.mapNotNull { it.name } }
     val allAssignees = remember(options.assignees) { options.assignees.mapNotNull { it.login } }
     val currentMilestone = issue.milestone?.number
@@ -928,24 +929,24 @@ private fun ManageSheet(
                 .fillMaxWidth()
                 .heightIn(max = 620.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 24.dp),
+                .padding(horizontal = tokens.cardPadding)
+                .padding(bottom = tokens.space6),
         ) {
             Text(
                 text = stringResource(R.string.m3_write_manage),
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(tokens.space2))
             Text(
                 text = stringResource(R.string.m3_write_manage_hint),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(tokens.space3))
 
             if (options.loading) {
-                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().padding(tokens.space6), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                 }
             }
@@ -1087,6 +1088,7 @@ private fun ReviewerSheet(
     onDismiss: () -> Unit,
     onSubmit: (List<String>) -> Unit,
 ) {
+    val tokens = LocalTokens.current
     var selected by remember(candidates) { mutableStateOf(emptySet<String>()) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
@@ -1095,13 +1097,13 @@ private fun ReviewerSheet(
                 .fillMaxWidth()
                 .heightIn(max = 560.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 24.dp),
+                .padding(horizontal = tokens.cardPadding)
+                .padding(bottom = tokens.space6),
         ) {
             Text(
                 text = stringResource(R.string.m3_pr_request_review_title),
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
             )
             Spacer(Modifier.height(6.dp))
             Text(
@@ -1225,46 +1227,6 @@ private fun MergeDialog(
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.m3_cancel)) }
         },
     )
-}
-
-/** One-shot success/failure banner (green on success, red on failure). */
-@Composable
-private fun WriteBanner(message: WriteMessage, onDismiss: () -> Unit) {
-    val container = if (message.error) MaterialTheme.colorScheme.errorContainer
-    else MaterialTheme.colorScheme.secondaryContainer
-    val content = if (message.error) MaterialTheme.colorScheme.onErrorContainer
-    else MaterialTheme.colorScheme.onSecondaryContainer
-    Card(
-        colors = CardDefaults.cardColors(containerColor = container),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 14.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = if (message.error) Icons.Outlined.ErrorOutline else Icons.Outlined.TaskAlt,
-                contentDescription = null,
-                tint = content,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = if (message.error) {
-                    stringResource(R.string.m3_write_failed, message.text.render())
-                } else {
-                    message.text.render()
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = content,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.m3_done)) }
-        }
-    }
 }
 
 @Composable
@@ -1458,7 +1420,7 @@ private fun CommentHeader(
                 Text(
                     text = login ?: "unknown",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                 )
                 if (association != null && association != "NONE") {
                     Spacer(Modifier.width(6.dp))

@@ -24,6 +24,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -56,6 +60,8 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sqrt
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import io.github.busybin.gitrehub.compose.common.LoadState
 
 @Composable
 internal fun ContributorsTab(vm: RepoActivityViewModel, onOpenUser: (String) -> Unit) {
@@ -63,10 +69,22 @@ internal fun ContributorsTab(vm: RepoActivityViewModel, onOpenUser: (String) -> 
     val metric by vm.metric.collectAsStateWithLifecycle()
     val tokens = LocalTokens.current
 
-    AsyncContent(
-        state = state,
-        onRetry = { vm.load(InsightsTab.CONTRIBUTORS, force = true) },
-    ) { outcome ->
+    // Pull to refresh: the tab is only fetched once per repo, so without this the only way to see
+    // newer data was to leave the screen and come back (which reused the same cached state).
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = {
+            refreshing = true
+            vm.load(InsightsTab.CONTRIBUTORS, force = true)
+        },
+    ) {
+        LaunchedEffect(state) { if (state !is LoadState.Loading) refreshing = false }
+        AsyncContent(
+            state = state,
+            onRetry = { vm.load(InsightsTab.CONTRIBUTORS, force = true) },
+        ) { outcome ->
         when (outcome) {
             is StatsOutcome.Computing -> ComputingState { vm.load(InsightsTab.CONTRIBUTORS, force = true) }
             is StatsOutcome.Data -> {
@@ -113,6 +131,7 @@ internal fun ContributorsTab(vm: RepoActivityViewModel, onOpenUser: (String) -> 
                 }
             }
         }
+    }
     }
 }
 
@@ -201,10 +220,22 @@ internal fun CodeFrequencyTab(vm: RepoActivityViewModel) {
     val state by vm.frequency.collectAsStateWithLifecycle()
     val tokens = LocalTokens.current
 
-    AsyncContent(
-        state = state,
-        onRetry = { vm.load(InsightsTab.FREQUENCY, force = true) },
-    ) { outcome ->
+    // Pull to refresh: the tab is only fetched once per repo, so without this the only way to see
+    // newer data was to leave the screen and come back (which reused the same cached state).
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = {
+            refreshing = true
+            vm.load(InsightsTab.FREQUENCY, force = true)
+        },
+    ) {
+        LaunchedEffect(state) { if (state !is LoadState.Loading) refreshing = false }
+        AsyncContent(
+            state = state,
+            onRetry = { vm.load(InsightsTab.FREQUENCY, force = true) },
+        ) { outcome ->
         when (outcome) {
             is StatsOutcome.Computing -> ComputingState { vm.load(InsightsTab.FREQUENCY, force = true) }
             is StatsOutcome.Data -> {
@@ -254,6 +285,7 @@ internal fun CodeFrequencyTab(vm: RepoActivityViewModel) {
                 }
             }
         }
+    }
     }
 }
 
@@ -308,10 +340,22 @@ internal fun PunchCardTab(vm: RepoActivityViewModel) {
     val tokens = LocalTokens.current
     val locale = LocalConfiguration.current.locales[0]
 
-    AsyncContent(
-        state = state,
-        onRetry = { vm.load(InsightsTab.PUNCH_CARD, force = true) },
-    ) { outcome ->
+    // Pull to refresh: the tab is only fetched once per repo, so without this the only way to see
+    // newer data was to leave the screen and come back (which reused the same cached state).
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = {
+            refreshing = true
+            vm.load(InsightsTab.PUNCH_CARD, force = true)
+        },
+    ) {
+        LaunchedEffect(state) { if (state !is LoadState.Loading) refreshing = false }
+        AsyncContent(
+            state = state,
+            onRetry = { vm.load(InsightsTab.PUNCH_CARD, force = true) },
+        ) { outcome ->
         when (outcome) {
             is StatsOutcome.Computing -> ComputingState { vm.load(InsightsTab.PUNCH_CARD, force = true) }
             is StatsOutcome.Data -> {
@@ -389,6 +433,7 @@ internal fun PunchCardTab(vm: RepoActivityViewModel) {
                 }
             }
         }
+    }
     }
 }
 

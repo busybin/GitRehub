@@ -14,7 +14,11 @@ class AuthenticationInterceptor(
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
-        val enterprise = LinkParserHelper.isEnterprise(chain.request().url.host)
+        val request = chain.request()
+        // Payload URLs (gist raw links, redirect targets) are untrusted. A token must never leave
+        // the API surface: exact host match only, never a suffix/substring of a configured host.
+        if (!LinkParserHelper.isTokenHost(request.url.host)) return chain.proceed(request)
+        val enterprise = LinkParserHelper.isEnterprise(request.url.host)
         val authToken = token?.takeIf { it.isNotBlank() }
             ?: if (enterprise) PrefGetter.enterpriseToken else PrefGetter.token
         val otpCode = otp?.takeIf { it.isNotBlank() }
@@ -30,7 +34,6 @@ class AuthenticationInterceptor(
             builder.addHeader("X-GitHub-OTP", it.trim())
             authorised = true
         }
-        val request = chain.request()
         if (!authorised && request.url.host == "api.github.com" && request.url.encodedPath == "/user") {
             throw AuthNullOrBlankException()
         }

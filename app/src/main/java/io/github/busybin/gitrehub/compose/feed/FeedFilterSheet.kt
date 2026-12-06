@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.busybin.gitrehub.R
+import io.github.busybin.gitrehub.compose.common.LocalTokens
 
 /**
  * Filter entry point in the feed top bar: a funnel icon with a badge. It only opens the sheet;
@@ -55,7 +56,10 @@ fun FeedFilterAction(onOpen: () -> Unit) {
         BadgedBox(
             badge = {
                 if (filter.activeCount > 0) {
-                    Badge { Text(filter.activeCount.toString()) }
+                    Badge(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ) { Text(filter.activeCount.toString()) }
                 }
             },
         ) {
@@ -81,19 +85,20 @@ private fun FeedFilterSheetContent(
     filter: FeedFilterState,
     onDismiss: () -> Unit,
 ) {
+    val tokens = LocalTokens.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .imePadding()
-            .padding(horizontal = 18.dp)
-            .padding(bottom = 24.dp),
+            .padding(horizontal = tokens.pagePadding + tokens.space1)
+            .padding(bottom = tokens.space6),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = stringResource(R.string.m3_filter_title),
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f),
             )
             TextButton(
@@ -144,7 +149,7 @@ private fun FeedFilterSheetContent(
 
         SectionTitle(stringResource(R.string.m3_filter_keywords))
         Hint(stringResource(R.string.m3_filter_keywords_hint))
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(tokens.space2))
         // Local draft: the pref is still written on every keystroke, but the field must not be
         // re-rendered from the normalized keyword list mid-typing (that ate spaces and moved the
         // cursor). The effect only resyncs when the prefs change elsewhere, e.g. "Clear filters".
@@ -165,7 +170,7 @@ private fun FeedFilterSheetContent(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(tokens.pagePadding + tokens.space1))
         Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.m3_done)) }
         }
@@ -175,7 +180,7 @@ private fun FeedFilterSheetContent(
 @Composable
 private fun SectionTitle(text: String) {
     Spacer(Modifier.height(16.dp))
-    Text(text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+    Text(text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
     Spacer(Modifier.height(6.dp))
 }
 

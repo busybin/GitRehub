@@ -31,7 +31,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.busybin.gitrehub.R
 import io.github.busybin.gitrehub.compose.common.AsyncContent
-import io.github.busybin.gitrehub.compose.common.render
+import io.github.busybin.gitrehub.compose.common.WriteBanner
 
 /** New / edit gist: one file, a description and the public switch. */
 @Composable
@@ -45,14 +45,13 @@ fun GistEditorScreen(
     val busy by vm.busy.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val saved by vm.saved.collectAsStateWithLifecycle()
-    val messageText = message?.render()
 
     LaunchedEffect(id) { vm.load(id, initialContent) }
-    LaunchedEffect(saved) { if (saved) onDone() }
-    LaunchedEffect(messageText) {
-        if (messageText != null) {
-            kotlinx.coroutines.delay(3000)
-            vm.consumeMessage()
+    // Let the green success banner be seen before returning to the gist list.
+    LaunchedEffect(saved) {
+        if (saved) {
+            kotlinx.coroutines.delay(1200)
+            onDone()
         }
     }
 
@@ -69,10 +68,7 @@ fun GistEditorScreen(
                 .padding(16.dp),
         ) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            messageText?.let {
-                Text(it, color = MaterialTheme.colorScheme.error)
-                Spacer(Modifier.height(8.dp))
-            }
+            message?.let { WriteBanner(it, onDismiss = { vm.consumeMessage() }) }
             Text(
                 text = stringResource(if (data.gist == null) R.string.m3_gist_new else R.string.m3_gist_edit),
                 style = MaterialTheme.typography.titleLarge,
@@ -88,7 +84,10 @@ fun GistEditorScreen(
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 value = filename,
-                onValueChange = { filename = it },
+                // Renaming via PATCH adds a new file; keep the original name on an existing gist.
+                onValueChange = { if (data.gist == null) filename = it },
+                readOnly = data.gist != null,
+                enabled = data.gist == null,
                 label = { Text(stringResource(R.string.m3_gist_filename)) },
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),

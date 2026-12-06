@@ -125,7 +125,7 @@ fun CodeBrowserScreen(
         Box(Modifier.weight(0.58f)) {
             val path = selected
             if (path.isNullOrBlank()) {
-                EmptyView(stringResource(R.string.m3_repo_pick_one))
+                EmptyView(stringResource(R.string.m3_code_pick_file))
             } else {
                 FileViewerScreen(owner = owner, repo = repo, path = path, ref = ref)
             }

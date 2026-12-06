@@ -194,10 +194,12 @@ internal object WriteBodies {
         buildJsonObject { put("names", JsonArray(names.map(::JsonPrimitive))) }
 
     /** `POST/PATCH /gists`: each entry is `{content}`; a `null` value deletes that file on edit. */
-    fun gist(description: String, public: Boolean, files: Map<String, String?>): JsonObject =
+    fun gist(description: String, public: Boolean?, files: Map<String, String?>): JsonObject =
         buildJsonObject {
             put("description", JsonPrimitive(description))
-            put("public", JsonPrimitive(public))
+            // POST needs an explicit value; PATCH must omit it so an existing gist keeps its
+            // visibility. Sending the old default here silently turned public gists private.
+            if (public != null) put("public", JsonPrimitive(public))
             put("files", JsonObject(
                 files.mapValues { (_, content) ->
                     if (content == null) JsonNull else buildJsonObject {

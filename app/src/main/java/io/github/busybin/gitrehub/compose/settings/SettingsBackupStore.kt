@@ -57,6 +57,17 @@ object SettingsBackupStore {
         )
     )
 
+    /** True when [text] is a backup this version can import. */
+    fun isValid(text: String): Boolean {
+        val data = runCatching { json.decodeFromString<SettingsBackup>(text) }.getOrNull()
+            ?: return false
+        return data.version == 1
+    }
+
+    /** Current entries (searches + favourites + replies) an import would replace. */
+    fun currentEntryCount(): Int =
+        SavedPrefs.searches.value.size + SavedPrefs.favorites.value.size + SavedReplies.items.value.size
+
     /** Applies a backup; returns false on malformed JSON or an unknown version. */
     fun import(text: String): Boolean {
         val data = runCatching { json.decodeFromString<SettingsBackup>(text) }.getOrNull()

@@ -3,7 +3,6 @@ package io.github.busybin.gitrehub.helper.rendering
 import android.content.Context
 import androidx.annotation.ColorInt
 import io.github.busybin.gitrehub.helper.AppHelper
-import kotlin.math.abs
 
 class ColorGenerator private constructor(private val colors: List<Int>) {
     companion object {
@@ -55,6 +54,10 @@ class ColorGenerator private constructor(private val colors: List<Int>) {
     }
 
     private fun getColor(key: String?): Int {
-        return colors[abs((key ?: "default").hashCode()) % colors.size]
+        // `abs(Int.MIN_VALUE)` is still negative, so a repository whose language hashes to exactly
+        // that value indexed the list with -1 and crashed on open. The key comes from the API, so
+        // it is not ours to trust; mask instead of abs.
+        val hash = (key ?: "default").hashCode()
+        return colors[(hash and Int.MAX_VALUE) % colors.size]
     }
 }

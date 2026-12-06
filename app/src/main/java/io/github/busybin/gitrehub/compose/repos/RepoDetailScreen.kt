@@ -110,8 +110,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.busybin.gitrehub.R
 import io.github.busybin.gitrehub.compose.common.AsyncContent
+import io.github.busybin.gitrehub.compose.common.ReadmeTranslationState
+import io.github.busybin.gitrehub.compose.common.ReadmeTranslateAction
+import io.github.busybin.gitrehub.core.translate.TranslatePrefs
+import io.github.busybin.gitrehub.core.translate.TranslateTrigger
 import io.github.busybin.gitrehub.compose.common.Avatar
 import io.github.busybin.gitrehub.compose.common.ConfirmDialog
+import io.github.busybin.gitrehub.compose.common.Downloader
 import io.github.busybin.gitrehub.compose.common.HtmlText
 import io.github.busybin.gitrehub.compose.common.LinkCopyDialog
 import io.github.busybin.gitrehub.compose.common.MetaText
@@ -126,6 +131,7 @@ import io.github.busybin.gitrehub.compose.common.repoBlobBaseUrl
 import io.github.busybin.gitrehub.compose.common.repoRawBaseUrl
 import io.github.busybin.gitrehub.core.model.WatchLevel
 import io.github.busybin.gitrehub.helper.BrowserLauncher
+import io.github.busybin.gitrehub.helper.PrefGetter
 import io.github.busybin.gitrehub.provider.colors.ColorsProvider
 import io.github.busybin.gitrehub.provider.timeline.OutlineSection
 import kotlinx.coroutines.launch
@@ -200,6 +206,22 @@ fun RepoDetailScreen(
         val repo = detail.repo
         val scrollState = rememberScrollState()
         val outline = remember(owner, name) { OutlineController() }
+        // README translation: the state holder outlives re-composition so a running translation is
+        // not restarted by the offline banner / refresh swapping the HTML underneath it.
+        val readmeHtml = detail.readmeHtml
+        val translation = remember(owner, name) {
+            ReadmeTranslationState(scope, context, readmeHtml.orEmpty())
+        }
+        val trigger by TranslatePrefs.trigger.collectAsStateWithLifecycle()
+        // Auto mode translates as soon as a README exists; manual waits for the button. Private
+        // repositories are never translated on their own: the settings text promises translation is
+        // limited to repositories you are comfortable sending to a third-party service, and a
+        // private README leaves the device when a remote engine is selected.
+        LaunchedEffect(readmeHtml, trigger, repo.isPrivate) {
+            if (trigger == TranslateTrigger.AUTO && !readmeHtml.isNullOrBlank() && !repo.isPrivate) {
+                translation.start()
+            }
+        }
         var showOutline by remember(owner, name) { mutableStateOf(false) }
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         val density = LocalDensity.current
@@ -578,7 +600,12 @@ fun RepoDetailScreen(
                             label = "Download ZIP",
                             onClick = {
                                 val branch = repo.defaultBranch ?: "main"
-                                val url = "https://github.com/$owner/$name/archive/refs/heads/${Uri.encode(branch)}.zip"
+                                // The archive URL is anonymous; private repositories need the API zipball.
+                                val url = if (PrefGetter.token != null) {
+                                    Downloader.zipballApiUrl(owner, name, branch)
+                                } else {
+                                    "https://github.com/$owner/$name/archive/refs/heads/${Uri.encode(branch)}.zip"
+                                }
                                 download(url, "$name-$branch.zip")
                             },
                         )
@@ -670,6 +697,12 @@ fun RepoDetailScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("README", style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.weight(1f))
+                        if (!detail.readmeHtml.isNullOrBlank()) {
+                            ReadmeTranslateAction(
+                                translation = translation,
+                                enabled = trigger != TranslateTrigger.OFF,
+                            )
+                        }
                         if (sections.size >= 2) {
                             IconButton(onClick = { showOutline = true }, modifier = Modifier.size(32.dp)) {
                                 Icon(
@@ -682,6 +715,40 @@ fun RepoDetailScreen(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
+
+                    // A failed translation used to be silent: the button flipped to "keep the
+                    // original" while the README stayed untranslated. Say what went wrong and
+                    // where to fix it (usually the model or the engine in settings).
+                    val translateError = translation.error
+                    if (translateError != null && !translation.hasTranslation) {
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                            ),
+                        ) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text(
+                                    stringResource(R.string.m3_translate_failed_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    translateError.message
+                                        ?: translateError.javaClass.simpleName,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    stringResource(R.string.m3_translate_failed_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
 
                     if (detail.readmeHtml.isNullOrBlank()) {
                         Card(
@@ -703,7 +770,7 @@ fun RepoDetailScreen(
                                 .onGloballyPositioned { readmeTop = it.positionInWindow().y },
                         ) {
                             HtmlText(
-                                html = detail.readmeHtml,
+                                html = translation.translatedHtml ?: detail.readmeHtml,
                                 baseUrl = repoRawBaseUrl(owner, name, repo.defaultBranch),
                                 linkBaseUrl = repoBlobBaseUrl(owner, name, repo.defaultBranch),
                                 outline = outline,
@@ -801,7 +868,7 @@ fun RepoDetailScreen(
                                         } else {
                                             MaterialTheme.colorScheme.onSurface
                                         },
-                                        fontWeight = if (selected) FontWeight.SemiBold else null,
+                                        fontWeight = if (selected) FontWeight.Medium else null,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -1275,7 +1342,7 @@ private fun SectionRail(
                 text = sections[labelIndex].title,
                 style = MaterialTheme.typography.labelMedium,
                 color = if (dragIndex in sections.indices) colors.onSurface else colors.onSurfaceVariant,
-                fontWeight = if (dragIndex in sections.indices) FontWeight.SemiBold else FontWeight.Medium,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier

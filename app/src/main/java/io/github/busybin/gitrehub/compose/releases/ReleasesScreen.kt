@@ -57,8 +57,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.busybin.gitrehub.R
+import io.github.busybin.gitrehub.compose.common.LoadMoreFooter
 import io.github.busybin.gitrehub.compose.common.AsyncContent
 import io.github.busybin.gitrehub.compose.common.ConfirmDialog
+import io.github.busybin.gitrehub.compose.common.Downloader
 import io.github.busybin.gitrehub.compose.common.LocalTokens
 import io.github.busybin.gitrehub.compose.common.MarkdownText
 import io.github.busybin.gitrehub.compose.common.MetaText
@@ -70,6 +72,7 @@ import io.github.busybin.gitrehub.compose.common.repoBlobBaseUrl
 import io.github.busybin.gitrehub.compose.common.repoRawBaseUrl
 import io.github.busybin.gitrehub.core.model.Release
 import io.github.busybin.gitrehub.core.model.ReleaseAsset
+import io.github.busybin.gitrehub.helper.PrefGetter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,6 +89,7 @@ fun ReleasesScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val loadingMore by vm.loadingMore.collectAsStateWithLifecycle()
+    val loadMoreError by vm.loadMoreError.collectAsStateWithLifecycle()
     val hasMore by vm.hasMore.collectAsStateWithLifecycle()
     val canWrite by vm.canWrite.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
@@ -126,7 +130,7 @@ fun ReleasesScreen(
             AsyncContent(state = state, onRetry = { vm.refresh() }) { releases ->
                 if (releases.isEmpty()) {
                     Box(
-                        Modifier.fillMaxWidth().padding(32.dp),
+                        Modifier.fillMaxWidth().padding(tokens.space4 * 2),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -155,12 +159,12 @@ fun ReleasesScreen(
                             onCompare = { base -> release.tagName?.let { onCompare(base, it) } },
                         )
                     }
-                    if (loadingMore) {
+                    if (loadingMore || loadMoreError != null) {
                         item {
-                            Box(
-                                Modifier.fillMaxWidth().padding(16.dp),
-                                contentAlignment = Alignment.Center,
-                            ) { CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) }
+                            LoadMoreFooter(
+                                error = loadMoreError,
+                                onRetry = { vm.retryLoadMore() },
+                            )
                         }
                     }
                 }
@@ -174,7 +178,7 @@ fun ReleasesScreen(
                 text = { Text(stringResource(R.string.m3_release_new)) },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(18.dp),
+                    .padding(tokens.space4),
             )
         }
         if (busy) {
@@ -197,6 +201,8 @@ private fun ReleaseCard(
     onCompare: (String) -> Unit,
 ) {
     val tokens = LocalTokens.current
+    // Asset downloads go through the API so private repositories can be downloaded with the token.
+    val repoPath = repo?.split('/')?.takeIf { it.size == 2 }
     var expanded by rememberSaveable(release.id) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var deletingAsset by remember { mutableStateOf<ReleaseAsset?>(null) }
@@ -217,7 +223,7 @@ private fun ReleaseCard(
                     Text(
                         text = release.title,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -274,9 +280,9 @@ private fun ReleaseCard(
             AnimatedVisibility(visible = expanded) {
                 Column {
                     if (!release.body.isNullOrBlank()) {
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(tokens.space3))
                         HorizontalDivider()
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(tokens.space3))
                         MarkdownText(
                             markdown = release.body,
                             baseUrl = imageBaseUrl,
@@ -286,7 +292,7 @@ private fun ReleaseCard(
                     }
                     val assets = release.assets
                     if (!assets.isNullOrEmpty()) {
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(tokens.space3))
                         Text(
                             stringResource(R.string.m3_release_assets, assets.size),
                             style = MaterialTheme.typography.titleMedium,
@@ -297,10 +303,18 @@ private fun ReleaseCard(
                                     .fillMaxWidth()
                                     .clickable(enabled = asset.browserDownloadUrl != null) {
                                         asset.browserDownloadUrl?.let { url ->
-                                            onDownload(url, asset.name.orEmpty())
+                                            // Private repositories answer the plain download URL with 404;
+                                            // the API endpoint carries the token instead.
+                                            val target =
+                                                if (asset.id > 0 && PrefGetter.token != null && repoPath != null) {
+                                                    Downloader.assetApiUrl(repoPath[0], repoPath[1], asset.id)
+                                                } else {
+                                                    url
+                                                }
+                                            onDownload(target, asset.name.orEmpty())
                                         }
                                     }
-                                    .padding(vertical = 6.dp),
+                                    .padding(vertical = tokens.space2),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(

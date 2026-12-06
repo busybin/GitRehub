@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Environment
 import io.github.busybin.gitrehub.R
+import io.github.busybin.gitrehub.core.notify.DownloadIds
 import io.github.busybin.gitrehub.core.notify.DownloadNotifications
 import java.net.URLConnection
 
@@ -23,16 +24,30 @@ class DownloadCompleteReceiver : BroadcastReceiver() {
         if (intent.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
         val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
         if (id < 0L) return
+        // The receiver must be exported (the broadcast comes from DownloadProvider, not the system),
+        // so any app can forge it. Only ids this app enqueued are handled: otherwise a third party
+        // could post a "download complete" notification under our name with an arbitrary title.
+        if (!DownloadIds.isOurs(id)) return
+        DownloadIds.forget(id)
         val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: return
         runCatching {
             manager.query(DownloadManager.Query().setFilterById(id))?.use { cursor ->
                 if (!cursor.moveToFirst()) return@use
                 val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-                if (status != DownloadManager.STATUS_SUCCESSFUL) return@use
                 val title = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE))
                     ?.takeIf { it.isNotBlank() } ?: "download"
-                val mime = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE))
-                notifyDone(context, manager, id, title, mime)
+                when (status) {
+                    DownloadManager.STATUS_SUCCESSFUL -> {
+                        val mime = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE))
+                        notifyDone(context, manager, id, title, mime)
+                    }
+                    // A failed transfer otherwise vanishes without a trace: no file, no progress entry,
+                    // nothing in the notification shade. Say what happened and where nothing was saved.
+                    DownloadManager.STATUS_FAILED -> {
+                        val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                        notifyFailed(context, id, title, reason)
+                    }
+                }
             }
         }
     }
@@ -46,6 +61,22 @@ class DownloadCompleteReceiver : BroadcastReceiver() {
             title = context.getString(R.string.m3_download_done_title),
             text = context.getString(R.string.m3_download_done_message, location),
             tap = tapIntent(context, manager, id, title, mime),
+        )
+    }
+
+    private fun notifyFailed(context: Context, id: Long, title: String, reason: Int) {
+        val message = when (reason) {
+            DownloadManager.ERROR_INSUFFICIENT_SPACE -> R.string.m3_download_failed_space
+            DownloadManager.ERROR_UNHANDLED_HTTP_CODE,
+            DownloadManager.ERROR_HTTP_DATA_ERROR -> R.string.m3_download_failed_http
+            else -> R.string.m3_download_failed_missing
+        }
+        DownloadNotifications.post(
+            context = context,
+            id = DownloadNotifications.id(id),
+            title = context.getString(R.string.m3_download_failed_title),
+            text = context.getString(message, title),
+            tap = downloadsIntent(context),
         )
     }
 
@@ -64,6 +95,11 @@ class DownloadCompleteReceiver : BroadcastReceiver() {
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             if (view.resolveActivity(context.packageManager) != null) return view
         }
+        return downloadsIntent(context)
+    }
+
+    /** The Downloads screen, or this app when the ROM has no activity for it. */
+    private fun downloadsIntent(context: Context): Intent {
         val downloads = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (downloads.resolveActivity(context.packageManager) != null) return downloads

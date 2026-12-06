@@ -77,6 +77,30 @@ data class IssueFilterOptions(
 )
 
 /**
+ * Whether the signed-in account may open an issue in a repository. Shared by the list FAB and the
+ * navigation host so the "new issue" destination cannot be reached by a read-only visitor either.
+ * Both a null `permissions` and disabled issues default to false.
+ */
+object IssueCreateGate {
+    private val cache = mutableMapOf<String, Boolean>()
+
+    suspend fun allowed(owner: String, repo: String): Boolean {
+        if (owner.isBlank() || repo.isBlank()) return false
+        val key = "$owner/$repo"
+        cache[key]?.let { return it }
+        val ok = runCatching {
+            withContext(Dispatchers.IO) {
+                val info = GitHubApi.repo(owner, repo)
+                info.hasIssues && info.permissions?.canWrite == true
+            }
+        }.getOrDefault(false)
+        // Only cache a positive answer: a transient failure must not lock the FAB off forever.
+        if (ok) cache[key] = true
+        return ok
+    }
+}
+
+/**
  * Issues *or* pull requests of one repository (GitHub's issues endpoint returns both, so the rows
  * are filtered to the requested [IssueKind]).
  *
@@ -105,6 +129,10 @@ class IssuesViewModel : PagedViewModel<Issue>() {
     private val _bulkBusy = MutableStateFlow(false)
     val bulkBusy: StateFlow<Boolean> = _bulkBusy.asStateFlow()
 
+    /** Permission gate for the new-issue FAB; disabled until the repo says write access is there. */
+    private val _canCreate = MutableStateFlow(false)
+    val canCreate: StateFlow<Boolean> = _canCreate.asStateFlow()
+
     /** Result of a bulk action ("3 done" / "2 done, 1 failed"); the list clears it after showing. */
     private val _message = MutableStateFlow<UiText?>(null)
     val message: StateFlow<UiText?> = _message.asStateFlow()
@@ -124,6 +152,8 @@ class IssuesViewModel : PagedViewModel<Issue>() {
         this.repo = repo
         this.kind = kind
         upstreamPage = 0
+        _canCreate.value = false
+        viewModelScope.launch { _canCreate.value = IssueCreateGate.allowed(owner, repo) }
         refresh()
     }
 
@@ -197,9 +227,10 @@ class IssuesViewModel : PagedViewModel<Issue>() {
         }
         // Only a fetch that came back commits the cursor, so a failed page is retried, not skipped.
         upstreamPage = cursor
-        // An empty page must not advertise more rows: there is nothing to scroll, so the screen
-        // would never ask for the next page.
-        return PageResult(out, more && out.isNotEmpty())
+        // Report upstream's real "there is more". The old `more && out.isNotEmpty()` turned a fully
+        // filtered page (say 20 pages of PRs in the Issues tab) into "end of list", so rows past
+        // the scan limit were unreachable — the list simply stopped, with nothing to scroll to.
+        return PageResult(out, more)
     }
 
     /** Issues/PRs stored in the repository pack, filtered like the online list. */

@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.busybin.gitrehub.R
+import io.github.busybin.gitrehub.compose.common.LoadMoreFooter
 import io.github.busybin.gitrehub.compose.common.AsyncContent
 import io.github.busybin.gitrehub.compose.common.LocalTokens
 import io.github.busybin.gitrehub.compose.common.EmptyView
@@ -72,6 +73,7 @@ fun BranchesScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val loadingMore by vm.loadingMore.collectAsStateWithLifecycle()
+    val loadMoreError by vm.loadMoreError.collectAsStateWithLifecycle()
     val hasMore by vm.hasMore.collectAsStateWithLifecycle()
     var kind by rememberSaveable(owner, repo) { mutableStateOf(initialKind) }
     val listState = rememberLazyListState()
@@ -94,7 +96,7 @@ fun BranchesScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = tokens.space3, vertical = tokens.space2),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -137,12 +139,12 @@ fun BranchesScreen(
                     items(refs, key = { "${kind.name}:${it.name}" }) { ref ->
                         RefCard(ref) { onOpenRef(ref.name) }
                     }
-                    if (loadingMore) {
+                    if (loadingMore || loadMoreError != null) {
                         item {
-                            Box(
-                                Modifier.fillMaxWidth().padding(16.dp),
-                                contentAlignment = Alignment.Center,
-                            ) { CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) }
+                            LoadMoreFooter(
+                                error = loadMoreError,
+                                onRetry = { vm.retryLoadMore() },
+                            )
                         }
                     }
                 }
@@ -169,7 +171,7 @@ private fun RefCard(ref: RefItem, onClick: () -> Unit) {
                         text = ref.name,
                         style = MaterialTheme.typography.titleSmall,
                         fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),

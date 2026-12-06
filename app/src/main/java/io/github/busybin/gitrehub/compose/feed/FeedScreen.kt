@@ -1,5 +1,6 @@
 package io.github.busybin.gitrehub.compose.feed
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -40,11 +41,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.busybin.gitrehub.R
+import io.github.busybin.gitrehub.compose.common.CachedContentBanner
+import io.github.busybin.gitrehub.compose.common.LoadMoreFooter
 import io.github.busybin.gitrehub.compose.common.AsyncContent
 import io.github.busybin.gitrehub.compose.common.KeepTopOnRefresh
 import io.github.busybin.gitrehub.compose.common.LoadState
@@ -53,6 +57,7 @@ import io.github.busybin.gitrehub.compose.common.MetaText
 import io.github.busybin.gitrehub.compose.common.ReadState
 import io.github.busybin.gitrehub.compose.common.SkeletonList
 import io.github.busybin.gitrehub.compose.common.ThreadKey
+import io.github.busybin.gitrehub.compose.common.render
 import io.github.busybin.gitrehub.compose.common.rememberShowBackToTop
 import io.github.busybin.gitrehub.core.model.Event
 import kotlinx.coroutines.launch
@@ -80,12 +85,24 @@ fun FeedScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val loadingMore by vm.loadingMore.collectAsStateWithLifecycle()
+    val loadMoreError by vm.loadMoreError.collectAsStateWithLifecycle()
+    val refreshError by vm.refreshError.collectAsStateWithLifecycle()
     val hasMore by vm.hasMore.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val tokens = LocalTokens.current
     val scope = rememberCoroutineScope()
     KeepTopOnRefresh(listState, refreshing)
     val showBackToTop = rememberShowBackToTop(listState)
+
+    val message by vm.message.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val messageText = message?.render()
+    LaunchedEffect(messageText) {
+        if (messageText != null) {
+            Toast.makeText(context, messageText, Toast.LENGTH_SHORT).show()
+            vm.consumeMessage()
+        }
+    }
 
     val filter by FeedPrefs.filter.collectAsStateWithLifecycle()
     val me by vm.me.collectAsStateWithLifecycle()
@@ -109,6 +126,12 @@ fun FeedScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
+        if (refreshError != null) {
+            CachedContentBanner(
+                onRetry = { vm.refresh() },
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        }
         PullToRefreshBox(
             isRefreshing = refreshing,
             onRefresh = { vm.refresh() },
@@ -142,7 +165,7 @@ fun FeedScreen(
                 val hiddenCount = events.size - visible.size
 
                 if (events.isEmpty()) {
-                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().padding(tokens.space4 * 2f), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(stringResource(R.string.m3_feed_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
@@ -164,7 +187,7 @@ fun FeedScreen(
                     if (hiddenCount > 0 || showAll) {
                         item {
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = tokens.pagePadding, vertical = tokens.space1),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 MetaText(
@@ -181,7 +204,7 @@ fun FeedScreen(
                     if (visible.isEmpty()) {
                         item {
                             Column(
-                                modifier = Modifier.fillMaxWidth().padding(32.dp),
+                                modifier = Modifier.fillMaxWidth().padding(tokens.space4 * 2f),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Text(
@@ -221,12 +244,12 @@ fun FeedScreen(
                             },
                         )
                     }
-                    if (loadingMore) {
+                    if (loadingMore || loadMoreError != null) {
                         item {
-                            Box(
-                                Modifier.fillMaxWidth().padding(16.dp),
-                                contentAlignment = Alignment.Center,
-                            ) { CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) }
+                            LoadMoreFooter(
+                                error = loadMoreError,
+                                onRetry = { vm.retryLoadMore() },
+                            )
                         }
                     }
                 }
@@ -238,7 +261,10 @@ fun FeedScreen(
             // back-to-top pill fades in above it.
             AnimatedVisibility(
                 visible = showBackToTop,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 86.dp),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(
+                    end = tokens.pagePadding,
+                    bottom = tokens.rowMinHeight + tokens.pagePadding * 2f,
+                ),
                 enter = fadeIn() + scaleIn(),
                 exit = fadeOut() + scaleOut(),
             ) {
@@ -257,7 +283,7 @@ fun FeedScreen(
                 onClick = { vm.markAllRead() },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(18.dp),
+                    .padding(tokens.pagePadding),
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 contentColor = MaterialTheme.colorScheme.onSurface,
             ) {

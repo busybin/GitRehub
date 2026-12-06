@@ -82,17 +82,21 @@ fun MarkdownText(
                 if (!markdown.isNullOrBlank() && widthPx > 0 && rendered.needs(markdown, widthPx)) {
                     rendered.record(markdown, widthPx)
                     val sections = ArrayList<OutlineSection>()
-                    MarkDownProvider.setMdText(
-                        view,
-                        ReferenceLinks.expand(markdown, repo),
-                        widthPx,
-                        palette,
-                        baseUrl,
-                        linkBaseUrl,
-                        onImageClick = { preview = it },
-                        onAnchorClick = { anchor -> anchorBridge.onAnchor(anchor) },
-                        outline = sections,
-                    )
+                    // Malformed Markdown must not take down the whole block: HtmlText already
+                    // guards its renderer the same way.
+                    runCatching {
+                        MarkDownProvider.setMdText(
+                            view,
+                            ReferenceLinks.expand(markdown, repo),
+                            widthPx,
+                            palette,
+                            baseUrl,
+                            linkBaseUrl,
+                            onImageClick = { preview = it },
+                            onAnchorClick = { anchor -> anchorBridge.onAnchor(anchor) },
+                            outline = sections,
+                        )
+                    }
                     view.post { outline?.bind(view, sections) }
                 }
             },
@@ -221,6 +225,8 @@ private fun markdownPalette(): MarkdownPalette {
             codeText = code.plainArgb,
             quote = scheme.outlineVariant.toArgb(),
             divider = scheme.outlineVariant.toArgb(),
+            // Translation text is secondary: it must never look like the author's own words.
+            textSecondary = scheme.onSurfaceVariant.toArgb(),
             codeColors = MarkdownCodeColors(
                 keyword = code.keywordArgb,
                 comment = code.commentArgb,

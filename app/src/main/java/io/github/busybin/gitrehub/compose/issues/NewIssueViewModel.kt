@@ -4,7 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.busybin.gitrehub.R
 import io.github.busybin.gitrehub.compose.common.UiText
-import io.github.busybin.gitrehub.compose.common.toUiText
+import io.github.busybin.gitrehub.compose.common.writeError
 import io.github.busybin.gitrehub.core.model.Label
 import io.github.busybin.gitrehub.core.model.Milestone
 import io.github.busybin.gitrehub.core.model.User
@@ -110,7 +110,7 @@ class NewIssueViewModel : ViewModel() {
             }
             _submitting.value = false
             result.onSuccess { _created.value = it.number }
-                .onFailure { _error.value = it.toUiText() }
+                .onFailure { _error.value = it.writeError() }
         }
     }
 

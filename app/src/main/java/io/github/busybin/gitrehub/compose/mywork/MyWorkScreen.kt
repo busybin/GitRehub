@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.busybin.gitrehub.R
+import io.github.busybin.gitrehub.compose.common.LoadMoreFooter
 import io.github.busybin.gitrehub.compose.common.AsyncContent
 import io.github.busybin.gitrehub.compose.common.EmptyView
 import io.github.busybin.gitrehub.compose.common.LoadState
@@ -75,6 +76,7 @@ fun MyWorkScreen(onOpenIssue: (String, String, Int) -> Unit) {
     val section by vm.section.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val loadingMore by vm.loadingMore.collectAsStateWithLifecycle()
+    val loadMoreError by vm.loadMoreError.collectAsStateWithLifecycle()
     val hasMore by vm.hasMore.collectAsStateWithLifecycle()
     val readKeys by ReadState.readKeys.collectAsStateWithLifecycle()
     val readKeyTimes by ReadState.readKeyTimes.collectAsStateWithLifecycle()
@@ -138,14 +140,12 @@ fun MyWorkScreen(onOpenIssue: (String, String, Int) -> Unit) {
                                 }
                             }
                         }
-                        if (loadingMore) {
+                        if (loadingMore || loadMoreError != null) {
                             item {
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(16.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) { CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) }
+                                LoadMoreFooter(
+                                    error = loadMoreError,
+                                    onRetry = { vm.retryLoadMore() },
+                                )
                             }
                         }
                     }

@@ -32,6 +32,26 @@ abstract class PagedViewModel<T> : ViewModel() {
     private val _hasMore = MutableStateFlow(true)
     val hasMore: StateFlow<Boolean> = _hasMore.asStateFlow()
 
+    /**
+     * Last "next page" failure. A silently swallowed one looked like "there is nothing more", so
+     * the footer shows a retry instead, and repeated failed requests are not issued on every scroll.
+     */
+    private val _loadMoreError = MutableStateFlow<UiText?>(null)
+    val loadMoreError: StateFlow<UiText?> = _loadMoreError.asStateFlow()
+
+    /**
+     * Failure of the most recent refresh. Kept separate from [state]: rows already painted from the
+     * disk snapshot stay readable, but "the refresh failed" must be visible somewhere, otherwise
+     * stale cached rows look like a successful load that simply returned nothing new.
+     */
+    private val _refreshError = MutableStateFlow<UiText?>(null)
+    val refreshError: StateFlow<UiText?> = _refreshError.asStateFlow()
+
+    /** Clears the refresh failure (called after showing it once, e.g. a toast). */
+    fun clearRefreshError() {
+        _refreshError.value = null
+    }
+
     private val accumulated = mutableListOf<T>()
     private var page = 0
     private var inFlight = false
@@ -77,11 +97,18 @@ abstract class PagedViewModel<T> : ViewModel() {
                 page = 1
                 _hasMore.value = result.hasMore
                 _state.value = LoadState.Ready(accumulated.toList())
+                _refreshError.value = null
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (t: Throwable) {
                 // Anything already on screen (the disk snapshot included) stays: a failed refresh
                 // should not throw away readable content.
                 if (_state.value !is LoadState.Ready) {
                     _state.value = LoadState.Failure(errorText(t), t)
+                } else {
+                    // Rows came from the disk snapshot, so without this the screen showed stale
+                    // content as if the refresh had succeeded with nothing new.
+                    _refreshError.value = errorText(t)
                 }
             } finally {
                 _refreshing.value = false
@@ -113,6 +140,9 @@ abstract class PagedViewModel<T> : ViewModel() {
 
     fun loadMore() {
         if (inFlight || !_hasMore.value || _loadingMore.value) return
+        // A previous page failed: wait for the explicit retry instead of hammering the same URL
+        // on every scroll tick.
+        if (_loadMoreError.value != null) return
         if (_state.value !is LoadState.Ready) return
         inFlight = true
         _loadingMore.value = true
@@ -130,14 +160,25 @@ abstract class PagedViewModel<T> : ViewModel() {
                     _hasMore.value = result.hasMore
                     _state.value = LoadState.Ready(accumulated.toList())
                 }
-            } catch (_: Throwable) {
-                // keep what we already have; the user can pull to refresh
+                _loadMoreError.value = null
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // Leaving the screen is not a failure; never render it as one.
+                throw e
+            } catch (t: Throwable) {
+                // keep what we already have; the footer offers a retry
+                _loadMoreError.value = errorText(t)
             } finally {
                 _loadingMore.value = false
                 inFlight = false
                 drainQueuedRefresh()
             }
         }
+    }
+
+    /** Clears a failed "next page" so [loadMore] runs again (footer retry). */
+    fun retryLoadMore() {
+        _loadMoreError.value = null
+        loadMore()
     }
 
     /** Replaces a single item in place (e.g. after toggling state). */

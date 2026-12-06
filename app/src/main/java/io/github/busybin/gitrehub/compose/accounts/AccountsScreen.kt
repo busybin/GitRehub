@@ -93,7 +93,11 @@ fun AccountsScreen(
             destructive = true,
             onConfirm = {
                 pendingSwitch = null
-                RepoPackSyncer.cancelAll(silent = true)
+                // No cancelAll here: Session.switchTo already calls cancelAndJoin first and only
+                // deletes the previous account's packs after the switch has actually succeeded.
+                // Cancelling here as well destroyed a running download even when the switch then
+                // failed (account file not writable), and it skipped the join that the pack
+                // directory wipe relies on.
                 vm.switchTo(target, onSwitched)
             },
             onDismiss = { pendingSwitch = null },

@@ -29,6 +29,12 @@ object WebLinks {
      * the site root (github.com); anything else is joined onto the base (which may or may not end
      * in `/`).
      *
+     * A leading `/` is deliberately a github.com site-root path (e.g. `/owner/repo` in a rendered
+     * body). The GitHub HTML API's image `src` values observed so far are bare relative paths, not
+     * site-root paths, so there is no evidence here that a root-relative asset can occur; if it ever
+     * does, the caller passing the raw base would need a raw-host resolution instead. Leave this
+     * branch as-is without that evidence: changing it would break site-root links (and WebLinksTest).
+     *
      * @return the resolved URL, or [url] unchanged when there is no base to resolve against.
      */
     fun resolve(baseUrl: String?, url: String?): String? {

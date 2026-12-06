@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.DownloadManager
 import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -26,7 +27,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import io.github.busybin.gitrehub.R
+import io.github.busybin.gitrehub.core.notify.DownloadIds
 import io.github.busybin.gitrehub.core.notify.DownloadNotifications
+import io.github.busybin.gitrehub.helper.PrefGetter
 import java.io.File
 import java.net.URLConnection
 
@@ -39,6 +42,20 @@ import java.net.URLConnection
  * first with overwrite / keep both / cancel; "overwrite" deletes the old file before enqueueing.
  */
 object Downloader {
+
+    private const val API = "https://api.github.com"
+
+    /** `GET /repos/{owner}/{repo}/releases/assets/{id}` — the only asset URL that answers for a private repository. */
+    fun assetApiUrl(owner: String, repo: String, assetId: Long): String =
+        "$API/repos/$owner/$repo/releases/assets/$assetId"
+
+    /** `GET /repos/{owner}/{repo}/zipball/{ref}` — same for archives; `github.com/.../archive/...` is anonymous-only. */
+    fun zipballApiUrl(owner: String, repo: String, ref: String): String =
+        "$API/repos/$owner/$repo/zipball/${Uri.encode(ref)}"
+
+    /** Whether [url] is the release-asset endpoint, which returns JSON metadata unless we ask for the bytes. */
+    private fun isAssetApi(url: String): Boolean =
+        url.startsWith("$API/repos/") && url.contains("/releases/assets/")
 
     /** Target file in the Downloads dir; on Android 10+ only used to check existence and best-effort delete. */
     private fun targetFile(context: Context, name: String): File =
@@ -57,7 +74,7 @@ object Downloader {
     /** Whether a file with this name already exists in Downloads, used to decide whether to ask about overwriting. @return the existing file name, or null. */
     fun conflict(context: Context, fileName: String): String? {
         val name = safeName(fileName)
-        val exists = completedDownloadIds(context, name).isNotEmpty() ||
+        val exists = systemDownloadIds(context, name).isNotEmpty() ||
             mediaStoreIds(context, name).isNotEmpty() ||
             runCatching { targetFile(context, name).exists() }.getOrDefault(false)
         return if (exists) name else null
@@ -68,7 +85,7 @@ object Downloader {
         val name = safeName(fileName)
         var deleted = false
         // 1) System download records: remove() deletes the file too (the common case for our downloads).
-        completedDownloadIds(context, name).forEach { id ->
+        systemDownloadIds(context, name).forEach { id ->
             val removed = runCatching {
                 (context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).remove(id)
             }.getOrDefault(0)
@@ -90,9 +107,11 @@ object Downloader {
         return deleted
     }
 
-    /** Ids of finished system downloads whose title is exactly this file name. */
-    private fun completedDownloadIds(context: Context, name: String): List<Long> = runCatching {
-        val query = DownloadManager.Query().setFilterByStatus(DownloadManager.STATUS_SUCCESSFUL)
+    /** Ids of system downloads whose title is exactly this file name: finished *and* in progress, since an active same-name task is a conflict too. */
+    private fun systemDownloadIds(context: Context, name: String): List<Long> = runCatching {
+        val query = DownloadManager.Query().setFilterByStatus(
+            DownloadManager.STATUS_PENDING or DownloadManager.STATUS_RUNNING or DownloadManager.STATUS_SUCCESSFUL
+        )
         val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         manager.query(query)?.use { cursor ->
             val idColumn = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)
@@ -143,21 +162,49 @@ object Downloader {
                 else DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
             )
             .addRequestHeader("User-Agent", "GitRehub")
+        // Only our own API URLs need the token (private repositories answer the public CDN URLs
+        // with 404). Never attach it to a caller-supplied browser/CDN URL: DownloadManager resends
+        // custom headers across redirects and stores them in the system downloads database.
+        if (url.startsWith(API)) {
+            PrefGetter.token?.takeIf { it.isNotBlank() }?.let { token ->
+                request.addRequestHeader("Authorization", "Bearer $token")
+            }
+        }
+        if (isAssetApi(url)) request.addRequestHeader("Accept", "application/octet-stream")
         if (!needsStoragePermission(context)) {
             request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
         }
-        return runCatching {
+        val id = runCatching {
             (context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
         }.onFailure { Log.e("GitRehubDL", "enqueue failed: $url", it) }.getOrNull()
+        // Recorded so DownloadCompleteReceiver can tell our own downloads from a forged broadcast.
+        if (id != null) runCatching { DownloadIds.remember(id) }
+        return id
     }
 
     fun perform(context: Context, url: String, fileName: String) {
         val name = safeName(fileName)
         val id = enqueue(context, url, name)
-        val text = if (id != null) {
-            context.getString(R.string.m3_download_started, name)
+        val text: String
+        if (id != null) {
+            text = context.getString(R.string.m3_download_started, name)
         } else {
-            context.getString(R.string.m3_download_failed)
+            text = context.getString(R.string.m3_download_failed)
+            // No task was enqueued, so DownloadManager will never emit a completion/failure broadcast.
+            // A short Toast alone vanishes unnoticed; post a real failure notification as well.
+            if (DownloadNotifications.canNotify(context)) {
+                val tap = context.packageManager.getLaunchIntentForPackage(context.packageName)
+                    ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ?: Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                DownloadNotifications.post(
+                    context = context,
+                    id = DownloadNotifications.id(System.currentTimeMillis()),
+                    title = context.getString(R.string.m3_download_failed_title),
+                    text = context.getString(R.string.m3_download_failed_missing, name),
+                    tap = tap,
+                )
+            }
         }
         Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
     }

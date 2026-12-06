@@ -21,6 +21,7 @@ import io.github.busybin.gitrehub.provider.rest.interceptors.ImageAuthIntercepto
 import io.github.busybin.gitrehub.provider.rest.interceptors.WifiOnlyImageInterceptor
 import io.github.busybin.gitrehub.provider.crash.Report
 import io.github.busybin.gitrehub.provider.emoji.EmojiStore
+import io.github.busybin.gitrehub.compose.notifications.NotificationPrefs
 import io.github.busybin.gitrehub.provider.tasks.notification.NotificationSchedulerJobTask
 import okhttp3.OkHttpClient
 
@@ -94,6 +95,11 @@ class App : Application(), ImageLoaderFactory {
         runCatching { RepoPackPrefs.load() }
         generateTypeface(this)
         NotificationSchedulerJobTask.scheduleJob(this)
+        // In foreground-service mode scheduleJob only cancels the job; nothing brought the service
+        // back after a reboot or a process death (START_STICKY is not honoured across reboots and
+        // there is no BOOT_COMPLETED receiver), so notifications stayed dead until the user opened
+        // the app. The service itself is idempotent.
+        runCatching { NotificationPrefs.ensureService(this) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
             // A binder round trip; keep it off the startup thread.
             Thread { initShortcut() }.start()

@@ -27,6 +27,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,7 +42,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -57,8 +57,8 @@ import io.github.busybin.gitrehub.compose.common.LocalTokens
 import io.github.busybin.gitrehub.compose.common.MarkdownText
 import io.github.busybin.gitrehub.compose.common.MetaText
 import io.github.busybin.gitrehub.compose.common.Pill
+import io.github.busybin.gitrehub.compose.common.WriteBanner
 import io.github.busybin.gitrehub.compose.common.relativeTime
-import io.github.busybin.gitrehub.compose.common.render
 import io.github.busybin.gitrehub.compose.common.repoBlobBaseUrl
 import io.github.busybin.gitrehub.compose.common.repoRawBaseUrl
 import io.github.busybin.gitrehub.core.model.Discussion
@@ -81,18 +81,15 @@ fun DiscussionDetailScreen(
     val commentsRefreshing by vm.commentsRefreshing.collectAsStateWithLifecycle()
     val answer by vm.answer.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
+    val posting by vm.posting.collectAsStateWithLifecycle()
+    val myLogin by vm.myLogin.collectAsStateWithLifecycle()
+    val permissions by vm.permissions.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val tokens = LocalTokens.current
     var showCommentSheet by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(owner, repo, number) { vm.load(owner, repo, number) }
-    // A failed answer toggle has nowhere else to show; clear it so it does not stick forever.
-    LaunchedEffect(message) {
-        if (message != null) {
-            kotlinx.coroutines.delay(4000)
-            vm.consumeMessage()
-        }
-    }
+    // The shared write banner clears itself; no screen-level timer needed.
 
     val shouldLoadMore by remember {
         derivedStateOf {
@@ -123,16 +120,6 @@ fun DiscussionDetailScreen(
                         DiscussionHeader(discussion, owner, repo)
                     }
 
-                    message?.let { text ->
-                        item(key = "answer-message") {
-                            Text(
-                                text = text.render(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                    }
-
                     when (val current = comments) {
                         is LoadState.Loading -> item(key = "comments-loading") {
                             Box(
@@ -153,13 +140,21 @@ fun DiscussionDetailScreen(
                         }
 
                         is LoadState.Ready -> items(current.value, key = { it.id }) { comment ->
+                            // A Q&A category alone is not permission: only the discussion author
+                            // or a repo maintainer may decide which answer is accepted.
+                            val isDiscussionAuthor = myLogin != null &&
+                                discussion.user?.login.equals(myLogin, ignoreCase = true)
+                            val isMaintainer = permissions?.maintain == true ||
+                                permissions?.admin == true
                             CommentCard(
                                 comment = comment,
                                 owner = owner,
                                 repo = repo,
                                 onOpenUser = onOpenUser,
                                 accepted = answer?.answerCommentId == comment.id,
-                                canMark = discussion.category?.isAnswerable == true && answer != null,
+                                canMark = discussion.category?.isAnswerable == true &&
+                                    answer != null && (isDiscussionAuthor || isMaintainer) &&
+                                    !posting,
                                 onToggleAnswer = {
                                     vm.markAnswer(comment, answer?.answerCommentId != comment.id)
                                 },
@@ -177,6 +172,12 @@ fun DiscussionDetailScreen(
                     }
                 }
             }
+        }
+
+        // Shared write channel: thin bar while posting, green/red banner for four seconds.
+        Column(Modifier.fillMaxWidth()) {
+            if (posting) LinearProgressIndicator(Modifier.fillMaxWidth())
+            message?.let { WriteBanner(it, onDismiss = { vm.consumeMessage() }) }
         }
 
         // Comments are GraphQL-only; joining the discussion is the one write action here.
@@ -234,11 +235,14 @@ private fun DiscussionHeader(discussion: Discussion, owner: String, repo: String
                 } else {
                     stringResource(R.string.m3_issue_open)
                 },
-                leadingDot = if (discussion.isClosed) null else Color(0xFF1A7F37),
+                leadingDot = if (discussion.isClosed) null else MaterialTheme.colorScheme.primary,
             )
             discussion.category?.name?.takeIf { it.isNotBlank() }?.let { Pill(it) }
             if (discussion.isAnswered) {
-                Pill(stringResource(R.string.m3_discussion_answered), leadingDot = Color(0xFF1A7F37))
+                Pill(
+                    stringResource(R.string.m3_discussion_answered),
+                    leadingDot = MaterialTheme.colorScheme.primary,
+                )
             }
         }
         Spacer(Modifier.height(6.dp))

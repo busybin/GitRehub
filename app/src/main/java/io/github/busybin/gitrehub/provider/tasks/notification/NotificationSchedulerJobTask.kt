@@ -89,7 +89,14 @@ class NotificationSchedulerJobTask : JobService() {
         val inboxes = round.inboxes
         val unread = inboxes.flatMap { it.threads }.filter { it.unread }
         // Read on the web or through a notification action: the shade row is gone before this run.
-        pruneStale(unread.mapTo(HashSet()) { it.numericId }, round.failed)
+        pruneStale(
+            unreadIds = unread.mapTo(HashSet()) { it.numericId },
+            // Threads the poller saw at all (read or unread) in this window. A thread missing from
+            // the response was not necessarily read — it may simply be older than `since` (7 days),
+            // and cancelling it made unresolved review requests silently leave the shade.
+            seenIds = inboxes.flatMapTo(HashSet()) { inbox -> inbox.threads.map { it.numericId } },
+            failedLogins = round.failed,
+        )
         if (unread.isEmpty()) {
             finishJob(job)
             return
@@ -104,13 +111,16 @@ class NotificationSchedulerJobTask : JobService() {
      * notifications, and then skipped every thread it had ever seen — so the shade emptied out every
      * few minutes and only new threads came back.
      */
-    private fun pruneStale(unreadIds: Set<Long>, failedLogins: Set<String>) {
+    private fun pruneStale(unreadIds: Set<Long>, seenIds: Set<Long>, failedLogins: Set<String>) {
         // A failed request leaves that account's inbox unknown; cancelling its rows would turn a
         // network error into "notifications disappeared". Rows it no longer has go on a later round.
         if (failedLogins.isNotEmpty()) return
         val posted = NotifiedThreads.ids()
         if (posted.isEmpty()) return
-        val stale = NotificationPoller.stale(posted, unreadIds)
+        // Only a thread that is *in the window and read* may be taken down. `posted - unreadIds`
+        // alone also matched threads that had merely aged out of the 7-day window, which is why
+        // older unresolved rows vanished on their own.
+        val stale = NotificationPoller.stale(posted, unreadIds).filter { it in seenIds }.toSet()
         val manager = getSystemService(NotificationManager::class.java) ?: return
         stale.forEach { manager.cancel(NotificationActions.managerId(it)) }
         if (stale.isNotEmpty()) NotifiedThreads.forget(stale)
@@ -166,7 +176,10 @@ class NotificationSchedulerJobTask : JobService() {
             showAccount = inboxes.size > 1,
         )
         runCatching {
-            NotifiedThreads.remember(inboxes.flatMap { inbox -> inbox.threads.map { it.numericId } })
+            // Remember only the threads this run actually notified. Recording every thread in the
+            // inbox put the ones past `limit` into the skip set, so the backlog beyond the first ten
+            // was never notified and never forgotten either — it sat there permanently.
+            NotifiedThreads.remember(targets.map { it.second.numericId })
         }
         finishJob(job)
     }

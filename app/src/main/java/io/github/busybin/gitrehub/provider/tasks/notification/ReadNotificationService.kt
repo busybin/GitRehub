@@ -17,6 +17,7 @@ import io.github.busybin.gitrehub.helper.AppHelper.cancelNotification
 import io.github.busybin.gitrehub.helper.BundleConstant
 import io.github.busybin.gitrehub.helper.InputHelper.getSafeIntId
 import io.github.busybin.gitrehub.helper.PrefGetter.isMarkAsReadEnabled
+import io.github.busybin.gitrehub.core.notify.NotifyChannel
 import io.github.busybin.gitrehub.provider.scheme.SchemeParser.launchUri
 import kotlinx.coroutines.runBlocking
 
@@ -31,7 +32,10 @@ class ReadNotificationService : IntentService("ReadNotificationService") {
     private var notification: NotificationCompat.Builder? = null
         get() {
             if (field == null) {
-                field = NotificationCompat.Builder(this, "read-notification")
+                // Was the literal id "read-notification", a channel nothing ever created, so on
+                // Android 8+ the system silently dropped this "marking as read" feedback.
+                NotifyChannel.ensure(this)
+                field = NotificationCompat.Builder(this, NotifyChannel.OTHER.channelId)
                     .setContentTitle(getString(R.string.marking_as_read))
                     .setSmallIcon(R.drawable.ic_sync)
                     .setProgress(0, 100, true)
@@ -117,9 +121,13 @@ class ReadNotificationService : IntentService("ReadNotificationService") {
                         Toast.LENGTH_SHORT,
                     ).show()
                 }
+                // Notification subjects carry the REST URL (api.github.com/repos/o/r/issues/42).
+                // SchemeParser only handles web URLs, so without this rewrite a tap ends up in the
+                // browser showing raw JSON instead of our native issue / PR screen.
+                val webUrl = url.replace("https://api.github.com/repos/", "https://github.com/")
                 launchUri(
                     applicationContext,
-                    Uri.parse(url),
+                    Uri.parse(webUrl),
                     showRepoBtn = true,
                     newDocument = true,
                     freshTask = target != null,

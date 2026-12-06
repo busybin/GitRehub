@@ -1,12 +1,14 @@
 package io.github.busybin.gitrehub.compose.notifications
 
 import androidx.lifecycle.viewModelScope
+import io.github.busybin.gitrehub.R
 import io.github.busybin.gitrehub.compose.common.LoadState
 import io.github.busybin.gitrehub.compose.common.PageResult
 import io.github.busybin.gitrehub.compose.common.PagedViewModel
 import io.github.busybin.gitrehub.compose.common.ReadState
 import io.github.busybin.gitrehub.compose.common.TabBadges
 import io.github.busybin.gitrehub.compose.common.ThreadKey
+import io.github.busybin.gitrehub.compose.common.UiText
 import io.github.busybin.gitrehub.core.model.Notification
 import io.github.busybin.gitrehub.core.net.ApiResponse
 import io.github.busybin.gitrehub.core.net.GitHubApi
@@ -27,6 +29,12 @@ class NotificationsViewModel : PagedViewModel<Notification>() {
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
+    /** Transient feedback for a failed "mark all read"; the list itself stays untouched on failure. */
+    private val _message = MutableStateFlow<UiText?>(null)
+    val message: StateFlow<UiText?> = _message.asStateFlow()
+
+    fun consumeMessage() { _message.value = null }
+
     /**
      * Local rules archive matching threads: they are marked read on the server (once) and shown as
      * read here, without touching the subscription.
@@ -35,21 +43,25 @@ class NotificationsViewModel : PagedViewModel<Notification>() {
         val response = GitHubApi.notifications(all = true)
         val matched = response.value.filter { NotificationRules.matches(it) }
         val unread = matched.filter { it.unread }
+        // Only a thread whose PATCH actually succeeded may be shown as read. A failed rule match
+        // keeps its unread state so the user can still act on it.
+        val archived = mutableSetOf<String>()
         if (unread.isNotEmpty()) {
             // Archive in small parallel batches: one PATCH per matched thread, but a long rule
             // list would otherwise hold the refresh for one round trip each.
             val permits = Semaphore(4)
-            coroutineScope {
+            val results = coroutineScope {
                 unread.map { item ->
                     async(Dispatchers.IO) {
                         permits.withPermit {
-                            runCatching { GitHubApi.markThreadRead(item.id) }
+                            runCatching { GitHubApi.markThreadRead(item.id) }.isSuccess
                         }
                     }
                 }.awaitAll()
             }
+            results.forEachIndexed { index, ok -> if (ok) archived += unread[index].id }
         }
-        val items = response.value.map { if (it in matched) it.copy(unread = false) else it }
+        val items = response.value.map { if (it.id in archived) it.copy(unread = false) else it }
         return toPage(ApiResponse(items, response.links, response.scopes))
     }
 
@@ -114,7 +126,7 @@ class NotificationsViewModel : PagedViewModel<Notification>() {
     }
 
     fun markAllAsRead() {
-        val current = (state.value as? LoadState.Ready)?.value ?: return
+        val requested = (state.value as? LoadState.Ready)?.value ?: return
         if (_busy.value) return
         _busy.value = true
         viewModelScope.launch {
@@ -122,9 +134,15 @@ class NotificationsViewModel : PagedViewModel<Notification>() {
                 withContext(Dispatchers.IO) { GitHubApi.markAllNotificationsRead() }
             }.isSuccess
             if (ok) {
-                publish(current.map { it.copy(unread = false) })
-                ReadState.markReadKeys(current.mapNotNull { ThreadKey.fromApiUrl(it.subject?.url) })
+                // Update whatever is on screen *now*, not the snapshot taken when the call started:
+                // a refresh that finished while the request was in flight would otherwise be
+                // overwritten and its new rows would vanish.
+                publish(currentItems().map { it.copy(unread = false) })
+                ReadState.markReadKeys(requested.mapNotNull { ThreadKey.fromApiUrl(it.subject?.url) })
                 TabBadges.setNotifications(0)
+            } else {
+                // Failure is not recorded: the rows stay unread and the user is told why.
+                _message.value = UiText.res(R.string.m3_action_failed)
             }
             _busy.value = false
         }
@@ -146,7 +164,12 @@ class NotificationsViewModel : PagedViewModel<Notification>() {
                     GitHubApi.markThreadRead(item.id)
                 }
             }.isSuccess
-            if (!ok) refresh()
+            if (!ok) {
+                // The row was removed optimistically; a failed unsubscribe brings it back. Say why,
+                // otherwise it looks like the swipe simply did not stick.
+                _message.value = UiText.res(R.string.m3_action_failed)
+                refresh()
+            }
         }
     }
 

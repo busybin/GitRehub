@@ -59,9 +59,8 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -105,10 +104,12 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import io.github.busybin.gitrehub.R
+import io.github.busybin.gitrehub.core.auth.TokenStore
 import io.github.busybin.gitrehub.compose.accounts.AccountsScreen
 import io.github.busybin.gitrehub.compose.actions.ActionsScreen
 import io.github.busybin.gitrehub.compose.actions.RunLogsScreen
 import io.github.busybin.gitrehub.compose.auth.DeviceLoginScreen
+import io.github.busybin.gitrehub.compose.auth.RecoveryUnlockDialog
 import io.github.busybin.gitrehub.compose.auth.LoginMode
 import io.github.busybin.gitrehub.compose.auth.LoginScreen
 import io.github.busybin.gitrehub.compose.code.BranchesScreen
@@ -128,6 +129,7 @@ import io.github.busybin.gitrehub.core.offline.DraftQueue
 import io.github.busybin.gitrehub.compose.common.DraftsScreen
 import io.github.busybin.gitrehub.compose.common.OfflineBanner
 import io.github.busybin.gitrehub.compose.common.PackSyncBar
+import io.github.busybin.gitrehub.compose.common.LocalTokens
 import io.github.busybin.gitrehub.compose.common.TabBadges
 import io.github.busybin.gitrehub.compose.common.UpdatePromptHost
 import io.github.busybin.gitrehub.compose.common.UpdateSupport
@@ -150,6 +152,7 @@ import io.github.busybin.gitrehub.compose.gists.GistDetailScreen
 import io.github.busybin.gitrehub.compose.gists.GistEditorScreen
 import io.github.busybin.gitrehub.compose.gists.GistsScreen
 import io.github.busybin.gitrehub.compose.issues.IssueKind
+import io.github.busybin.gitrehub.compose.issues.IssueCreateGate
 import io.github.busybin.gitrehub.compose.issues.IssueDetailScreen
 import io.github.busybin.gitrehub.compose.issues.PullRequestFilesScreen
 import io.github.busybin.gitrehub.compose.mywork.MyWorkScreen
@@ -228,16 +231,6 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
             }
         }
 
-        // A link handed in from outside (DeepLinkActivity → MainComposeActivity) opens its own
-        // screen. It waits until there is a token: every one of those screens needs one.
-        LaunchedEffect(routeRequest?.value) {
-            val route = routeRequest?.value ?: return@LaunchedEffect
-            if (Session.isLoggedIn) {
-                routeRequest.value = null
-                nav.navigate(route)
-            }
-        }
-
         val accountRevision by Session.accountRevision.collectAsStateWithLifecycle()
         val account by produceState<StoredAccount?>(initialValue = null, current, accountRevision) {
             value = withContext(Dispatchers.IO) { Session.currentAccount() }
@@ -251,6 +244,25 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
         // Session.accountRevision. Without this the drawer kept the pre-login (empty) layout until
         // the next process start.
         LaunchedEffect(accountRevision) { loggedIn = Session.isLoggedIn }
+
+        // A link handed in from outside (DeepLinkActivity → MainComposeActivity) opens its own
+        // screen. The key includes loggedIn: a link arriving before sign-in must be consumed once
+        // the token is there, otherwise it sits in routeRequest forever and the user lands on FEED.
+        LaunchedEffect(routeRequest?.value, loggedIn) {
+            val route = routeRequest?.value ?: return@LaunchedEffect
+            if (!loggedIn) return@LaunchedEffect
+            routeRequest.value = null
+            // A route built from an external URL may not match any destination (encoded segments,
+            // a shape we do not handle). Throwing here crashed the app on a link someone else
+            // wrote, so fall back to the feed instead of dying.
+            runCatching {
+                nav.navigate(route) { popUpTo(Routes.LOGIN) { inclusive = true } }
+            }.onFailure {
+                runCatching {
+                    nav.navigate(Routes.FEED) { popUpTo(Routes.LOGIN) { inclusive = true } }
+                }
+            }
+        }
 
         // Refresh enabled repository packs whose default branch moved. Foreground only: this runs
         // once per sign-in and is a no-op for accounts without packs.
@@ -280,7 +292,7 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
             onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         }
         LaunchedEffect(loggedIn, current) {
-            if (loggedIn && current == Routes.LOGIN) {
+            if (loggedIn && current == Routes.LOGIN && routeRequest?.value == null) {
                 nav.navigate(Routes.FEED) { popUpTo(Routes.LOGIN) { inclusive = true } }
             }
         }
@@ -361,6 +373,23 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
             )
         }
 
+        // Accounts restored from a backup onto a reflashed device: the file is intact but this
+        // device's keystore key is gone. Ask for the recovery passphrase instead of staying silent.
+        val needsUnlock by TokenStore.unlockRequested.collectAsStateWithLifecycle()
+        if (needsUnlock) {
+            RecoveryUnlockDialog(
+                onUnlock = { passphrase ->
+                    val unlocked = TokenStore.unlock(passphrase)
+                    // unlock() repopulates the account file and the token mirror, but `loggedIn`
+                    // here is a remember() that only follows accountRevision / ON_RESUME.
+                    // Restart so the whole tree is composed against the recovered account.
+                    if (unlocked) restartModernUi(context)
+                    unlocked
+                },
+                onSkip = { TokenStore.skipUnlock() },
+            )
+        }
+
         // Offer to make github.com links open here. It can only ever be done by hand in the system
         // settings, and hiding that away in the settings screen (as it was) means nobody finds it.
         val linkHandlingAsked by LinkHandlingPrefs.asked.collectAsStateWithLifecycle()
@@ -425,10 +454,29 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
         ) { granted ->
             if (granted) NotificationPrefs.setEnabled(context, true)
         }
-        val needsNotifPermission = remember {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-                PackageManager.PERMISSION_GRANTED
+        // Permission is system state that can change while this process lives (the dialog, the
+        // settings app). A plain remember froze the first answer, so after granting, the "already
+        // granted" branch below never ran and the dialog came back on every account switch.
+        var needsNotifPermission by remember {
+            mutableStateOf(
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED
+            )
+        }
+        val notifLifecycleOwner = LocalLifecycleOwner.current
+        DisposableEffect(notifLifecycleOwner) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    needsNotifPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        ) != PackageManager.PERMISSION_GRANTED
+                }
+            }
+            notifLifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { notifLifecycleOwner.lifecycle.removeObserver(observer) }
         }
         LaunchedEffect(loggedIn, current, notifAsked, needsNotifPermission) {
             if (!notifOfferedThisRun && loggedIn && current != null && current != Routes.LOGIN &&
@@ -466,7 +514,9 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
             drawerState = drawerState,
             gesturesEnabled = loggedIn && current != Routes.LOGIN,
             drawerContent = {
-                ModalDrawerSheet {
+                // 288dp instead of the 360dp M3 default: every label here is one or two words, so
+                // 360 left roughly a third of the sheet empty on the right.
+                ModalDrawerSheet(modifier = Modifier.width(288.dp)) {
                     // Must scroll: landscape leaves ~400dp for ~10 drawer items, and ModalDrawerSheet
                     // provides no scrolling container of its own.
                     Column(
@@ -475,90 +525,65 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
                             .verticalScroll(rememberScrollState()),
                     ) {
                         DrawerHeader(account = account)
+                        val openRoute: (String) -> Unit = { route ->
+                            scope.launch { drawerState.close() }
+                            nav.navigateSingleTop(route)
+                        }
                         if (loggedIn) {
                             HorizontalDivider()
-                            NavigationDrawerItem(
-                                label = { Text(stringResource(R.string.m3_drawer_accounts)) },
+                            DrawerItem(
+                                label = stringResource(R.string.m3_drawer_accounts),
                                 icon = { Icon(Icons.Outlined.SwitchAccount, contentDescription = null) },
                                 selected = current == Routes.ACCOUNTS,
-                                onClick = {
-                                    scope.launch { drawerState.close() }
-                                    nav.navigateSingleTop(Routes.ACCOUNTS)
-                                },
-                                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                                onClick = { openRoute(Routes.ACCOUNTS) },
                             )
-                            NavigationDrawerItem(
-                                label = { Text(stringResource(R.string.m3_drawer_trending)) },
+                            DrawerItem(
+                                label = stringResource(R.string.m3_drawer_trending),
                                 icon = { Icon(Icons.Outlined.TrendingUp, contentDescription = null) },
                                 selected = current == Routes.TRENDING,
-                                onClick = {
-                                    scope.launch { drawerState.close() }
-                                    nav.navigateSingleTop(Routes.TRENDING)
-                                },
-                                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                                onClick = { openRoute(Routes.TRENDING) },
                             )
-                            NavigationDrawerItem(
-                                label = { Text(stringResource(R.string.m3_gists)) },
+                            DrawerItem(
+                                label = stringResource(R.string.m3_gists),
                                 icon = {
                                     Icon(painterResource(R.drawable.ic_gists), contentDescription = null)
                                 },
                                 selected = current == Routes.GISTS || current == Routes.GIST,
-                                onClick = {
-                                    scope.launch { drawerState.close() }
-                                    nav.navigateSingleTop(Routes.gists())
-                                },
-                                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                                onClick = { openRoute(Routes.gists()) },
                             )
-                            NavigationDrawerItem(
-                                label = { Text(stringResource(R.string.m3_saved)) },
+                            DrawerItem(
+                                label = stringResource(R.string.m3_saved),
                                 icon = { Icon(Icons.Outlined.BookmarkBorder, contentDescription = null) },
                                 selected = current == Routes.SAVED || current == Routes.SAVED_THREAD,
-                                onClick = {
-                                    scope.launch { drawerState.close() }
-                                    nav.navigateSingleTop(Routes.SAVED)
-                                },
-                                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                                onClick = { openRoute(Routes.SAVED) },
                             )
-                            NavigationDrawerItem(
-                                label = { Text(stringResource(R.string.m3_drawer_search)) },
+                            DrawerItem(
+                                label = stringResource(R.string.m3_drawer_search),
                                 icon = { Icon(Icons.Filled.Search, contentDescription = null) },
                                 selected = current == Routes.SEARCH,
-                                onClick = {
-                                    scope.launch { drawerState.close() }
-                                    nav.navigateSingleTop(Routes.SEARCH)
-                                },
-                                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                                onClick = { openRoute(Routes.SEARCH) },
                             )
-                            NavigationDrawerItem(
-                                label = { Text(stringResource(R.string.m3_drafts)) },
+                            DrawerItem(
+                                label = stringResource(R.string.m3_drafts),
                                 icon = { Icon(Icons.Outlined.Drafts, contentDescription = null) },
                                 selected = current == Routes.DRAFTS,
-                                onClick = {
-                                    scope.launch { drawerState.close() }
-                                    nav.navigateSingleTop(Routes.DRAFTS)
-                                },
-                                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                                onClick = { openRoute(Routes.DRAFTS) },
                             )
-                            NavigationDrawerItem(
-                                label = { Text(stringResource(R.string.m3_drawer_settings)) },
+                            DrawerItem(
+                                label = stringResource(R.string.m3_drawer_settings),
                                 icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
                                 selected = current == Routes.SETTINGS,
-                                onClick = {
-                                    scope.launch { drawerState.close() }
-                                    nav.navigateSingleTop(Routes.SETTINGS)
-                                },
-                                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                                onClick = { openRoute(Routes.SETTINGS) },
                             )
                             HorizontalDivider()
-                            NavigationDrawerItem(
-                                label = { Text(stringResource(R.string.m3_logout)) },
+                            DrawerItem(
+                                label = stringResource(R.string.m3_logout),
                                 icon = { Icon(Icons.Outlined.Logout, contentDescription = null) },
                                 selected = false,
                                 onClick = {
                                     scope.launch { drawerState.close() }
                                     confirmLogout = true
                                 },
-                                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
                             )
                         } else {
                             // Logged out: expose no nav item that needs a token
@@ -1251,6 +1276,14 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
                             val refreshSignal by entry.savedStateHandle
                                 .getStateFlow("issues_refresh", false)
                                 .collectAsStateWithLifecycle()
+                            // Same gate as the list FAB: the destination itself must not be
+                            // reachable by a visitor without write access on a repo with issues.
+                            var canCreateIssue by remember(issuesOwner, issuesRepo) {
+                                mutableStateOf(false)
+                            }
+                            LaunchedEffect(issuesOwner, issuesRepo) {
+                                canCreateIssue = IssueCreateGate.allowed(issuesOwner, issuesRepo)
+                            }
                             IssuesScreen(
                                 owner = issuesOwner,
                                 repo = issuesRepo,
@@ -1262,8 +1295,10 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
                                 onOpenIssue = { number ->
                                     nav.navigate(Routes.issue(issuesOwner, issuesRepo, number))
                                 },
-                                onNewIssue = {
-                                    nav.navigate(Routes.newIssue(issuesOwner, issuesRepo))
+                                onNewIssue = if (canCreateIssue) {
+                                    { nav.navigate(Routes.newIssue(issuesOwner, issuesRepo)) }
+                                } else {
+                                    null
                                 },
                                 refreshSignal = refreshSignal,
                                 onRefreshConsumed = {
@@ -1767,21 +1802,67 @@ private fun shareUrlFor(
     }
 }
 
+/**
+ * One row of the navigation drawer.
+ *
+ * [NavigationDrawerItem] enforces a 56dp minimum height inside the component, so a modifier from
+ * the outside cannot tighten it. Same selection colours and inset, but [UiTokens.rowTight] tall and
+ * an 8dp side inset, which is what makes the sheet read as compact.
+ */
+@Composable
+private fun DrawerItem(
+    label: String,
+    icon: @Composable () -> Unit,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val tokens = LocalTokens.current
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        selected = selected,
+        onClick = onClick,
+        shape = tokens.innerShape,
+        color = if (selected) scheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent,
+        contentColor = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+        modifier = Modifier
+            .padding(horizontal = tokens.space1)
+            .fillMaxWidth()
+            .height(tokens.rowTight),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = tokens.space3),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            icon()
+            Spacer(Modifier.width(tokens.space3))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 @Composable
 private fun DrawerHeader(account: StoredAccount?) {
+    val tokens = LocalTokens.current
     Column(Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 16.dp),
+                .padding(horizontal = tokens.space3, vertical = tokens.space3),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
         ) {
-            Avatar(account?.avatarUrl, size = 44.dp)
-            Spacer(Modifier.width(12.dp))
+            Avatar(account?.avatarUrl, size = tokens.avatarSize)
+            Spacer(Modifier.width(tokens.space3))
             Column(Modifier.weight(1f)) {
                 Text(
                     text = account?.name ?: account?.login ?: stringResource(R.string.m3_not_signed_in),
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,

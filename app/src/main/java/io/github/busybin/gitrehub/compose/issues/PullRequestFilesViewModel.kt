@@ -230,7 +230,10 @@ class PullRequestFilesViewModel : ViewModel() {
             }
             _busy.value = false
             _message.value = message
-            load(owner, repo, number, force = true)
+            // Only a successful write changes the diff on the server. Reloading after a failure put
+            // the whole page back into Loading, so the error banner flashed over a skeleton and the
+            // user lost scroll position and expanded files for nothing.
+            if (!message.error) load(owner, repo, number, force = true)
         }
     }
 

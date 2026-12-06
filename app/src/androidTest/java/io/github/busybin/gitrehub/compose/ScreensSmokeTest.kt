@@ -81,9 +81,24 @@ class ScreensSmokeTest {
         // Dark is locked, so the "theme mode / dark only" blocks were removed; appearance starts with "language".
         rule.onNodeWithText(str(R.string.m3_language)).assertIsDisplayed()
         rule.onNodeWithText(str(R.string.m3_color_theme)).assertExists()
-        // density + feed filtering settings (below the fold: existence is enough here)
         rule.onNodeWithText(str(R.string.m3_interface_density)).assertExists()
+        // Sections start collapsed, so only their headers exist until expanded.
         rule.onNodeWithText(str(R.string.m3_section_feed_filtering)).assertExists()
+    }
+
+    @Test
+    fun settingsSectionExpandsAndCollapses() {
+        rule.setContent { FaTheme { SettingsScreen() } }
+        val header = rule.onNodeWithText(str(R.string.m3_section_feed_filtering))
+        header.assertExists()
+        // Body content is absent while the section is closed.
+        rule.onNodeWithText(str(R.string.m3_filter_keywords)).assertDoesNotExist()
+        header.performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(str(R.string.m3_filter_keywords)).assertExists()
+        header.performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(str(R.string.m3_filter_keywords)).assertDoesNotExist()
     }
 
     @Test
@@ -99,6 +114,7 @@ class ScreensSmokeTest {
     fun compactDensityRendersSettingsToggle() {
         ThemeState.setCompact(true)
         rule.setContent { FaTheme { SettingsScreen() } }
+        // Appearance is the one section that starts open, so its density slider is present.
         rule.onNodeWithText(str(R.string.m3_interface_density)).assertExists()
         ThemeState.setCompact(false)
     }
@@ -411,7 +427,9 @@ class ScreensSmokeTest {
     fun themeSwitchRendersSettings() {
         rule.setContent { FaTheme { SettingsScreen() } }
         rule.waitForIdle()
-        // Switch color theme (dark stays locked, only the palette changes) to exercise the theme list.
+        // The palette list is folded behind its own row now, so open it before switching.
+        rule.onNodeWithText(str(R.string.m3_color_theme)).performClick()
+        rule.waitForIdle()
         ThemeState.setTheme(ThemeId.ONE_DARK)
         rule.waitForIdle()
         ThemeState.setTheme(ThemeId.default)

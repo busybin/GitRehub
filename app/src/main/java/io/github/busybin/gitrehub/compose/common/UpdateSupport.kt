@@ -8,7 +8,7 @@ import java.security.MessageDigest
 
 /**
  * In-app updates only work when the installed APK carries the release certificate. A store or a
- * from-source build externally signs the APK with a different key, and a package signed by us can never be
+ * from-source build re-signs the APK with a different key, and a package signed by us can never be
  * installed over it. Those builds pass `-Pgitrehub.store=external`, which switches
  * [BuildConfig.SELF_UPDATE] off.
  */

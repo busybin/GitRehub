@@ -33,7 +33,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,7 +73,10 @@ fun LoginScreen(
     val context = LocalContext.current
     val vm: LoginViewModel = viewModel()
     val state by vm.state.collectAsStateWithLifecycle()
-    var token by rememberSaveable { mutableStateOf("") }
+    // Deliberately not rememberSaveable: a token is a full-permission credential and saved state is
+    // serialized by the system into /data/system_ce when the process is killed. Re-typing it after a
+    // rotation is the cheaper trade.
+    var token by remember { mutableStateOf("") }
     var revealed by remember { mutableStateOf(false) }
     // BrowserLauncher returns false when it cannot open; fall back to a copyable link
     var failedUrl by remember { mutableStateOf<String?>(null) }

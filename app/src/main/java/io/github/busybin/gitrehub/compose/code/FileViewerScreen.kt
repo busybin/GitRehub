@@ -72,6 +72,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.SubcomposeAsyncImage
 import io.github.busybin.gitrehub.R
 import io.github.busybin.gitrehub.compose.common.AsyncContent
+import io.github.busybin.gitrehub.compose.common.LocalTokens
 import io.github.busybin.gitrehub.compose.common.MarkdownText
 import io.github.busybin.gitrehub.compose.common.MetaText
 import io.github.busybin.gitrehub.compose.common.relativeTime
@@ -180,18 +181,22 @@ fun FileViewerScreen(
                             Text(stringResource(R.string.m3_copy))
                         }
                     }
-                    // Permalink to the line currently at the top of the viewport.
-                    TextButton(
-                        onClick = {
-                            val line = listState.firstVisibleItemIndex + 1
-                            val url = "https://github.com/$owner/$repo/blob/" +
-                                "${file.ref ?: "HEAD"}/${file.path}#L$line"
-                            clipboard.setText(AnnotatedString(url))
-                        },
-                    ) {
-                        Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.m3_copy_permalink))
+                    // Permalink to the line currently at the top of the viewport. Rendered Markdown
+                    // has no line-numbered body (its list has one item, so this was always L1), so the
+                    // action is only offered in the code/raw view.
+                    if (showCode) {
+                        TextButton(
+                            onClick = {
+                                val line = listState.firstVisibleItemIndex + 1
+                                val url = "https://github.com/$owner/$repo/blob/" +
+                                    "${file.ref ?: "HEAD"}/${file.path}#L$line"
+                                clipboard.setText(AnnotatedString(url))
+                            },
+                        ) {
+                            Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.m3_copy_permalink))
+                        }
                     }
                     val vector = file.path.endsWith(".svg", ignoreCase = true)
                     if (onEdit != null && !file.tooBig && (vector || !file.isImage)) {
@@ -317,8 +322,12 @@ fun FileViewerScreen(
                         }
                     }
 
-                    // Query changed: put the cursor back on the first match.
-                    LaunchedEffect(query) { matchCursor = 0 }
+                    // Query changed: put the cursor back on the first match and actually scroll to it,
+                    // otherwise typing a term reports "1/n" while the view stays at the top.
+                    LaunchedEffect(query) {
+                        matchCursor = 0
+                        if (matches.isNotEmpty()) listState.animateScrollToItem(matches[0])
+                    }
 
                     if (searchOpen) {
                         SearchBar(
@@ -390,10 +399,12 @@ private fun CodeLine(
     wrap: Boolean,
 ) {
     val lineScroll = rememberScrollState()
+    val tokens = LocalTokens.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (matched) Color(0x22FFC107) else background),
+            // A matched line is a form of selection, not an accent/main-action slot.
+            .background(if (matched) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.35f) else background),
     ) {
         Text(
             text = number.toString().padStart(gutterWidth),
@@ -402,8 +413,8 @@ private fun CodeLine(
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
             textAlign = androidx.compose.ui.text.style.TextAlign.End,
             modifier = Modifier
-                .width((gutterWidth * 9 + 18).dp)
-                .padding(end = 8.dp, start = 6.dp, top = 1.dp, bottom = 1.dp),
+                .width(tokens.space2 * gutterWidth + tokens.space4 + tokens.space1)
+                .padding(end = tokens.space2, start = tokens.space1, top = 1.dp, bottom = 1.dp),
         )
         SelectionContainer {
             Text(

@@ -1,6 +1,7 @@
 package io.github.busybin.gitrehub.compose.notifications
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -89,6 +90,7 @@ import io.github.busybin.gitrehub.compose.common.ReadState
 import io.github.busybin.gitrehub.compose.common.SwipeAction
 import io.github.busybin.gitrehub.compose.common.SwipePrefs
 import io.github.busybin.gitrehub.compose.common.ThreadKey
+import io.github.busybin.gitrehub.compose.common.render
 import io.github.busybin.gitrehub.compose.common.isWideLayout
 import io.github.busybin.gitrehub.compose.common.relativeTime
 import io.github.busybin.gitrehub.compose.common.rememberShowBackToTop
@@ -204,6 +206,14 @@ private fun NotificationsList(
     val showBackToTop = rememberShowBackToTop(listState)
     val context = LocalContext.current
     val tokens = LocalTokens.current
+    val message by vm.message.collectAsStateWithLifecycle()
+    val messageText = message?.render()
+    LaunchedEffect(messageText) {
+        if (messageText != null) {
+            Toast.makeText(context, messageText, Toast.LENGTH_SHORT).show()
+            vm.consumeMessage()
+        }
+    }
     var sheetOpen by rememberSaveable { mutableStateOf(false) }
     // Collapsed sections, only used when grouping; not persisted so they start expanded.
     var collapsed by remember { mutableStateOf(emptySet<String>()) }
@@ -226,14 +236,14 @@ private fun NotificationsList(
             if (locallyRead) item.copy(unread = false) else item
         }
     }
-    // Repo candidates with their totals, computed from all notifications, ignoring the current filter.
-    val repoCounts: Map<String, Int> = all
+    // Repo + reason matches: chip counts and the repo dropdown must use the same narrowed scope,
+    // otherwise a reason/repo filter would still show site-wide totals in the dropdown.
+    val narrowed = all.filter { filter.narrows(it) }
+    val repoCounts: Map<String, Int> = narrowed
         .mapNotNull { it.repoFullName }
         .groupingBy { it }
         .eachCount()
         .toSortedMap()
-    // Repo + reason matches: chip counts are based on this, otherwise a repo filter would still show site-wide totals.
-    val narrowed = all.filter { filter.narrows(it) }
     val visible = narrowed.filter { filter.type.matches(it) }
     val sections = sectionNotifications(visible, filter.group)
 
@@ -241,8 +251,8 @@ private fun NotificationsList(
         Column(Modifier.fillMaxSize()) {
             // Type chips scroll horizontally; six chips with counts do not fit on phones.
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = tokens.space3),
+                horizontalArrangement = Arrangement.spacedBy(tokens.space2),
             ) {
                 items(NotificationFilter.entries) { entry ->
                     val count = narrowed.count { entry.matches(it) }
@@ -257,20 +267,24 @@ private fun NotificationsList(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 6.dp)
-                    .padding(bottom = 8.dp),
+                    .padding(start = tokens.space3, end = tokens.space2)
+                    .padding(bottom = tokens.space2),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 RepoFilterField(
                     selected = filter.repo,
                     counts = repoCounts,
+                    total = narrowed.size,
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = { sheetOpen = true }) {
                     BadgedBox(
                         badge = {
                             if (filter.activeCount > 0) {
-                                Badge { Text(filter.activeCount.toString()) }
+                                Badge(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ) { Text(filter.activeCount.toString()) }
                             }
                         },
                     ) {
@@ -365,7 +379,10 @@ private fun NotificationsList(
             // Siblings so the "mark all read" FAB stays put when the pill fades in above it.
             AnimatedVisibility(
                 visible = showBackToTop,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 86.dp),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(
+                    end = tokens.pagePadding,
+                    bottom = tokens.rowMinHeight + tokens.pagePadding * 2f,
+                ),
                 enter = fadeIn() + scaleIn(),
                 exit = fadeOut() + scaleOut(),
             ) {
@@ -384,7 +401,7 @@ private fun NotificationsList(
                 onClick = { vm.markAllAsRead() },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(18.dp),
+                    .padding(tokens.pagePadding),
             ) {
                 Icon(
                     Icons.Outlined.DoneAll,
@@ -444,10 +461,12 @@ private data class SubjectTarget(
 private fun RepoFilterField(
     selected: String?,
     counts: Map<String, Int>,
+    total: Int,
     modifier: Modifier = Modifier,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    Box(modifier = modifier.padding(end = 4.dp)) {
+    val tokens = LocalTokens.current
+    Box(modifier = modifier.padding(end = tokens.space1)) {
         OutlinedTextField(
             value = selected ?: stringResource(R.string.m3_notif_all_repos),
             onValueChange = {},
@@ -470,7 +489,7 @@ private fun RepoFilterField(
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.m3_notif_all_repos)) },
-                trailingIcon = { Text(counts.values.sum().toString()) },
+                trailingIcon = { Text(total.toString()) },
                 onClick = {
                     NotificationFilterPrefs.setRepo(null)
                     expanded = false
@@ -505,13 +524,13 @@ private fun SectionHeader(
             .fillMaxWidth()
             .clip(tokens.cardShape)
             .clickable(onClick = onToggle)
-            .padding(horizontal = 6.dp, vertical = 8.dp),
+            .padding(horizontal = tokens.space2, vertical = tokens.space2),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = title,
             style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -521,11 +540,11 @@ private fun SectionHeader(
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(tokens.space2))
         Icon(
             imageVector = if (collapsed) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,
             contentDescription = null,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(tokens.iconSize),
         )
     }
 }
@@ -590,12 +609,12 @@ private fun NotificationRow(
                         .fillMaxSize()
                         .clip(tokens.cardShape)
                         .background(container)
-                        .padding(horizontal = 20.dp),
+                        .padding(horizontal = tokens.pagePadding + tokens.space1),
                     horizontalArrangement = if (atStart) Arrangement.Start else Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(icon, contentDescription = stringResource(action.labelRes), tint = onContainer)
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(tokens.space2))
                     Text(
                         text = stringResource(action.labelRes),
                         style = MaterialTheme.typography.labelLarge,
@@ -646,7 +665,7 @@ private fun NotificationCard(
             verticalAlignment = Alignment.Top,
         ) {
             Avatar(item.repository?.owner?.avatarUrl, size = tokens.avatarSize)
-            Spacer(Modifier.width(if (tokens.compact) 8.dp else 12.dp))
+            Spacer(Modifier.width(if (tokens.compact) tokens.space2 else tokens.space3))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (unread) {
@@ -656,7 +675,7 @@ private fun NotificationCard(
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.primary)
                         )
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(tokens.space2))
                     }
                     Text(
                         text = item.subject?.title ?: stringResource(R.string.m3_notification),
@@ -667,25 +686,37 @@ private fun NotificationCard(
                     )
                 }
                 item.repoFullName?.takeIf { it.isNotBlank() }?.let { repoName ->
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(tokens.space1 / 2f))
                     Identifier(
                         text = repoName,
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
                     )
                 }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(tokens.space1))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(tokens.space2),
                 ) {
-                    item.subject?.type?.let { Pill(it) }
+                    // GitHub sends raw type names; reuse the same keys as the type chips.
+                    item.subject?.type?.let { type ->
+                        Pill(
+                            stringResource(
+                                when (type) {
+                                    "Issue" -> R.string.m3_notif_issue
+                                    "PullRequest" -> R.string.m3_notif_pr
+                                    "Commit" -> R.string.m3_notif_commit
+                                    else -> R.string.m3_notif_other_type
+                                },
+                            ),
+                        )
+                    }
                     MetaText(relativeTime(item.updatedAt))
                     if (ignored == true) {
                         Icon(
                             Icons.Outlined.VolumeOff,
                             contentDescription = null,
-                            modifier = Modifier.size(14.dp),
+                            modifier = Modifier.size(tokens.iconSmall),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -698,12 +729,12 @@ private fun NotificationCard(
                         onMenuOpen()
                         menu = true
                     },
-                    modifier = Modifier.size(28.dp),
+                    modifier = Modifier.size(tokens.badgeSize),
                 ) {
                     Icon(
                         Icons.Outlined.MoreVert,
                         contentDescription = stringResource(R.string.m3_more),
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(tokens.iconSize),
                     )
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

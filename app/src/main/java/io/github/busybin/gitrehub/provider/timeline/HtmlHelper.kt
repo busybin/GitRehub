@@ -151,6 +151,12 @@ object HtmlHelper {
         mySpanner.registerHandler("h4", HeaderHandler(1.2f, 4, outline))
         mySpanner.registerHandler("h5", HeaderHandler(1.1f, 5, outline))
         mySpanner.registerHandler("h6", HeaderHandler(1.0f, 6, outline))
+        // Only the translation pipeline writes this tag; it renders the appended translation in a
+        // secondary colour (see TranslationHandler).
+        mySpanner.registerHandler(
+            "gh-translation",
+            TranslationHandler(palette.textSecondary),
+        )
 
         if (width > 0) {
             val tableHandler = TableHandler()

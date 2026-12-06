@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -35,7 +36,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -51,6 +51,7 @@ import io.github.busybin.gitrehub.compose.common.relativeTime
 import io.github.busybin.gitrehub.core.model.Commit
 import io.github.busybin.gitrehub.core.model.CommitFile
 import io.github.busybin.gitrehub.helper.AppHelper
+import io.github.busybin.gitrehub.helper.BrowserLauncher
 import kotlinx.coroutines.launch
 
 /** Diffs longer than this start collapsed: a huge commit used to lay out every line at once. */
@@ -79,6 +80,8 @@ fun CommitDetailScreen(owner: String, repo: String, sha: String) {
     AsyncContent(state = state, onRetry = { vm.load(owner, repo, sha, force = true) }) { commit ->
         val files = commit.files
         val hasIndex = files.size > 1
+        // Fallback keeps the "open" exit even for an older/partial response without html_url.
+        val commitUrl = commit.htmlUrl ?: "https://github.com/$owner/$repo/commit/$sha"
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxWidth(),
@@ -95,11 +98,15 @@ fun CommitDetailScreen(owner: String, repo: String, sha: String) {
             }
             if (files.isEmpty()) {
                 item {
-                    Text(
-                        text = stringResource(R.string.m3_commit_no_diff),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Column {
+                        Text(
+                            text = stringResource(R.string.m3_commit_no_diff),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OpenInGitHubButton(commitUrl)
+                    }
                 }
             } else {
                 itemsIndexed(files, key = { _, file -> file.filename ?: file.sha ?: "file" }) { _, file ->
@@ -110,6 +117,7 @@ fun CommitDetailScreen(owner: String, repo: String, sha: String) {
                         file = file,
                         lineCount = lines,
                         expanded = expanded,
+                        commitUrl = commitUrl,
                         onToggle = { expandedOverrides[path] = !expanded },
                     )
                 }
@@ -128,6 +136,7 @@ fun CommitDetailScreen(owner: String, repo: String, sha: String) {
 /** Compact list of the changed paths; tapping one scrolls to that diff card. */
 @Composable
 private fun FileIndex(files: List<CommitFile>, onJump: (Int) -> Unit) {
+    val colors = MaterialTheme.colorScheme
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         shape = RoundedCornerShape(14.dp),
@@ -157,13 +166,13 @@ private fun FileIndex(files: List<CommitFile>, onJump: (Int) -> Unit) {
                     Text(
                         text = "+${file.additions}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF7EE787),
+                        color = colors.primary,
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = "−${file.deletions}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFFFA198),
+                        color = colors.error,
                     )
                 }
             }
@@ -177,6 +186,7 @@ private fun CommitHeader(commit: Commit) {
     val author = commit.authorName
     val date = commit.date
     val stats = commit.stats
+    val colors = MaterialTheme.colorScheme
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         shape = RoundedCornerShape(16.dp),
@@ -201,7 +211,7 @@ private fun CommitHeader(commit: Commit) {
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = author ?: "unknown",
+                        text = author ?: stringResource(R.string.m3_status_unknown),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     MetaText(relativeTime(date))
@@ -218,7 +228,8 @@ private fun CommitHeader(commit: Commit) {
                         text = commit.shortSha,
                         style = MaterialTheme.typography.labelMedium,
                         fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.primary,
+                        // A monospace identifier, not an accent: only the copy affordance is actionable.
+                        color = colors.onSurfaceVariant,
                     )
                     Spacer(Modifier.width(4.dp))
                     Icon(
@@ -234,13 +245,13 @@ private fun CommitHeader(commit: Commit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Pill(
                         "+${stats.additions}",
-                        container = Color(0x223FB950),
-                        content = Color(0xFF7EE787),
+                        container = colors.primaryContainer,
+                        content = colors.onPrimaryContainer,
                     )
                     Pill(
                         "−${stats.deletions}",
-                        container = Color(0x22F85149),
-                        content = Color(0xFFFFA198),
+                        container = colors.errorContainer,
+                        content = colors.onErrorContainer,
                     )
                     Pill(stringResource(R.string.m3_commit_files_changed, commit.files.size))
                 }
@@ -255,9 +266,11 @@ private fun FileDiff(
     file: CommitFile,
     lineCount: Int,
     expanded: Boolean,
+    commitUrl: String,
     onToggle: () -> Unit,
 ) {
     val patch = file.patch
+    val colors = MaterialTheme.colorScheme
     val canCollapse = !patch.isNullOrBlank() && lineCount > AUTO_COLLAPSE_LINES
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -282,12 +295,12 @@ private fun FileDiff(
                 Text(
                     text = "+${file.additions}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF7EE787),
+                    color = colors.primary,
                 )
                 Text(
                     text = "−${file.deletions}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFFFA198),
+                    color = colors.error,
                 )
             }
             when {
@@ -300,6 +313,9 @@ private fun FileDiff(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Spacer(Modifier.height(8.dp))
+                    // No patch means there is nothing to expand here; the browser is the exit.
+                    OpenInGitHubButton(commitUrl)
                 }
 
                 canCollapse && !expanded -> {
@@ -324,6 +340,7 @@ private fun FileDiff(
 
 @Composable
 private fun DiffLines(patch: String) {
+    val colors = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -334,8 +351,8 @@ private fun DiffLines(patch: String) {
         patch.lineSequence().forEach { line ->
             val (background, textColor) = when {
                 line.startsWith("@@") -> null to MaterialTheme.colorScheme.onSurfaceVariant
-                line.startsWith("+") -> Color(0x223FB950) to Color(0xFF7EE787)
-                line.startsWith("-") -> Color(0x22F85149) to Color(0xFFFFA198)
+                line.startsWith("+") -> colors.primaryContainer to colors.onPrimaryContainer
+                line.startsWith("-") -> colors.errorContainer to colors.onErrorContainer
                 line.startsWith("\\") -> null to MaterialTheme.colorScheme.onSurfaceVariant
                 else -> null to MaterialTheme.colorScheme.onSurface
             }
@@ -354,6 +371,17 @@ private fun DiffLines(patch: String) {
                 )
             }
         }
+    }
+}
+
+/** The only way out of a missing/oversized diff: the commit on GitHub. */
+@Composable
+private fun OpenInGitHubButton(url: String) {
+    val context = LocalContext.current
+    TextButton(onClick = { BrowserLauncher.open(context, url) }) {
+        Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(stringResource(R.string.m3_open_on_github))
     }
 }
 

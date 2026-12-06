@@ -21,7 +21,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -44,29 +43,17 @@ fun TrendingScreen(onOpenRepo: (String) -> Unit) {
     val vm: TrendingViewModel = viewModel()
     val state by vm.state.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
-    val loadingMore by vm.loadingMore.collectAsStateWithLifecycle()
-    val hasMore by vm.hasMore.collectAsStateWithLifecycle()
     val period by vm.period.collectAsStateWithLifecycle()
     val language by vm.language.collectAsStateWithLifecycle()
+    val deltas by vm.lastDeltas.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val tokens = LocalTokens.current
 
     LaunchedEffect(Unit) { vm.refresh() }
 
-    val shouldLoadMore by remember {
-        derivedStateOf {
-            val info = listState.layoutInfo
-            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-            last >= info.totalItemsCount - 3
-        }
-    }
-    LaunchedEffect(shouldLoadMore, hasMore) {
-        if (shouldLoadMore && hasMore) vm.loadMore()
-    }
-
     Column(Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = tokens.space3, vertical = tokens.space2),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             TrendingPeriod.entries.forEach { entry ->
@@ -89,11 +76,11 @@ fun TrendingScreen(onOpenRepo: (String) -> Unit) {
                 onClick = { vm.setLanguage(null) },
                 label = { Text(stringResource(R.string.m3_trending_any_language)) },
             )
-            TrendingViewModel.LANGUAGES.forEach { name ->
+            TrendingViewModel.LANGUAGES.forEach { slug ->
                 FilterChip(
-                    selected = language == name,
-                    onClick = { vm.setLanguage(name) },
-                    label = { Text(name) },
+                    selected = language == slug,
+                    onClick = { vm.setLanguage(slug) },
+                    label = { Text(TrendingViewModel.labelFor(slug)) },
                 )
             }
         }
@@ -120,14 +107,12 @@ fun TrendingScreen(onOpenRepo: (String) -> Unit) {
                     contentPadding = PaddingValues(tokens.listPadding),
                     verticalArrangement = Arrangement.spacedBy(tokens.itemSpacing),
                 ) {
-                    items(repos, key = { it.id }) { repo -> RepoCard(repo, onOpenRepo) }
-                    if (loadingMore) {
-                        item {
-                            Box(
-                                Modifier.fillMaxWidth().padding(16.dp),
-                                contentAlignment = Alignment.Center,
-                            ) { CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) }
-                        }
+                    // Trending rows come from parsed HTML, not the API, so `Repo.id` is always the
+                    // default 0 — keying on it collapsed every row to key "0" and Compose threw
+                    // "Key "0" was already used". `fullName` is always present and unique here:
+                    // the parser rejects rows that are not an exact `owner/name`.
+                    items(repos, key = { it.nameWithOwner }) { repo ->
+                        RepoCard(repo, onOpenRepo, delta = deltas[repo.nameWithOwner])
                     }
                 }
             }

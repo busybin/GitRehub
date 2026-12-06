@@ -67,76 +67,76 @@ object Routes {
 
     fun gistEdit(id: String? = null) = "gist-edit?id=${Uri.encode(id.orEmpty())}"
 
-    fun releases(owner: String, repo: String) = "releases/$owner/$repo"
+    fun releases(owner: String, repo: String) = "releases/${Uri.encode(owner)}/${Uri.encode(repo)}"
 
     fun releaseEdit(owner: String, repo: String, id: Long? = null) =
-        "release-edit/$owner/$repo?id=${id ?: 0}"
+        "release-edit/${Uri.encode(owner)}/${Uri.encode(repo)}?id=${id ?: 0}"
 
     fun compare(owner: String, repo: String, base: String, head: String) =
-        "compare/$owner/$repo?base=${Uri.encode(base)}&head=${Uri.encode(head)}"
+        "compare/${Uri.encode(owner)}/${Uri.encode(repo)}?base=${Uri.encode(base)}&head=${Uri.encode(head)}"
 
-    fun discussions(owner: String, repo: String) = "discussions/$owner/$repo"
+    fun discussions(owner: String, repo: String) = "discussions/${Uri.encode(owner)}/${Uri.encode(repo)}"
 
     fun discussion(owner: String, repo: String, number: Int) =
-        "discussion/$owner/$repo/$number"
+        "discussion/${Uri.encode(owner)}/${Uri.encode(repo)}/$number"
 
-    fun newDiscussion(owner: String, repo: String) = "new-discussion/$owner/$repo"
+    fun newDiscussion(owner: String, repo: String) = "new-discussion/${Uri.encode(owner)}/${Uri.encode(repo)}"
 
-    fun actions(owner: String, repo: String) = "actions/$owner/$repo"
+    fun actions(owner: String, repo: String) = "actions/${Uri.encode(owner)}/${Uri.encode(repo)}"
 
-    fun labels(owner: String, repo: String) = "labels/$owner/$repo"
+    fun labels(owner: String, repo: String) = "labels/${Uri.encode(owner)}/${Uri.encode(repo)}"
 
-    fun milestones(owner: String, repo: String) = "milestones/$owner/$repo"
+    fun milestones(owner: String, repo: String) = "milestones/${Uri.encode(owner)}/${Uri.encode(repo)}"
 
-    fun runLogs(owner: String, repo: String, runId: Long) = "run-logs/$owner/$repo/$runId"
+    fun runLogs(owner: String, repo: String, runId: Long) = "run-logs/${Uri.encode(owner)}/${Uri.encode(repo)}/$runId"
 
     fun issues(owner: String, repo: String, kind: String = "issue") =
-        "issues/$owner/$repo?kind=$kind"
+        "issues/${Uri.encode(owner)}/${Uri.encode(repo)}?kind=$kind"
 
-    fun issue(owner: String, repo: String, number: Int) = "issue/$owner/$repo/$number"
+    fun issue(owner: String, repo: String, number: Int) = "issue/${Uri.encode(owner)}/${Uri.encode(repo)}/$number"
 
     fun savedThread(owner: String, repo: String, number: Int) =
-        "saved-thread/$owner/$repo/$number"
+        "saved-thread/${Uri.encode(owner)}/${Uri.encode(repo)}/$number"
 
-    fun prFiles(owner: String, repo: String, number: Int) = "pr-files/$owner/$repo/$number"
+    fun prFiles(owner: String, repo: String, number: Int) = "pr-files/${Uri.encode(owner)}/${Uri.encode(repo)}/$number"
 
-    fun newIssue(owner: String, repo: String) = "new-issue/$owner/$repo"
+    fun newIssue(owner: String, repo: String) = "new-issue/${Uri.encode(owner)}/${Uri.encode(repo)}"
 
     fun newPull(owner: String, repo: String, base: String = "", head: String = "") =
-        "new-pull/$owner/$repo?base=${Uri.encode(base)}&head=${Uri.encode(head)}"
+        "new-pull/${Uri.encode(owner)}/${Uri.encode(repo)}?base=${Uri.encode(base)}&head=${Uri.encode(head)}"
 
     fun commit(owner: String, repo: String, sha: String) =
-        "commit/$owner/$repo?sha=${Uri.encode(sha)}"
+        "commit/${Uri.encode(owner)}/${Uri.encode(repo)}?sha=${Uri.encode(sha)}"
 
     fun commits(owner: String, repo: String, ref: String) =
-        "commits/$owner/$repo?ref=${Uri.encode(ref)}"
+        "commits/${Uri.encode(owner)}/${Uri.encode(repo)}?ref=${Uri.encode(ref)}"
 
     fun branches(owner: String, repo: String, kind: String = "branch") =
-        "branches/$owner/$repo?kind=$kind"
+        "branches/${Uri.encode(owner)}/${Uri.encode(repo)}?kind=$kind"
 
-    fun stargazers(owner: String, repo: String) = "stargazers/$owner/$repo"
-    fun watchers(owner: String, repo: String) = "watchers/$owner/$repo"
+    fun stargazers(owner: String, repo: String) = "stargazers/${Uri.encode(owner)}/${Uri.encode(repo)}"
+    fun watchers(owner: String, repo: String) = "watchers/${Uri.encode(owner)}/${Uri.encode(repo)}"
 
-    fun forks(owner: String, repo: String) = "forks/$owner/$repo"
+    fun forks(owner: String, repo: String) = "forks/${Uri.encode(owner)}/${Uri.encode(repo)}"
 
-    fun contributors(owner: String, repo: String) = "contributors/$owner/$repo"
+    fun contributors(owner: String, repo: String) = "contributors/${Uri.encode(owner)}/${Uri.encode(repo)}"
 
-    fun repoActivity(owner: String, repo: String) = "repo-activity/$owner/$repo"
+    fun repoActivity(owner: String, repo: String) = "repo-activity/${Uri.encode(owner)}/${Uri.encode(repo)}"
 
-    fun insights(owner: String, repo: String) = "insights/$owner/$repo"
+    fun insights(owner: String, repo: String) = "insights/${Uri.encode(owner)}/${Uri.encode(repo)}"
 
     fun code(owner: String, repo: String, ref: String? = null, path: String = "") =
-        "code/$owner/$repo?ref=${Uri.encode(ref.orEmpty())}&path=${Uri.encode(path)}"
+        "code/${Uri.encode(owner)}/${Uri.encode(repo)}?ref=${Uri.encode(ref.orEmpty())}&path=${Uri.encode(path)}"
 
     fun file(owner: String, repo: String, path: String, ref: String? = null) =
-        "file/$owner/$repo?path=${Uri.encode(path)}&ref=${Uri.encode(ref.orEmpty())}"
+        "file/${Uri.encode(owner)}/${Uri.encode(repo)}?path=${Uri.encode(path)}&ref=${Uri.encode(ref.orEmpty())}"
 
     fun fileHistory(owner: String, repo: String, path: String, ref: String? = null) =
-        "file-history/$owner/$repo?path=${Uri.encode(path)}&ref=${Uri.encode(ref.orEmpty())}"
+        "file-history/${Uri.encode(owner)}/${Uri.encode(repo)}?path=${Uri.encode(path)}&ref=${Uri.encode(ref.orEmpty())}"
 
     fun editFile(owner: String, repo: String, path: String, ref: String? = null) =
-        "edit-file/$owner/$repo?path=${Uri.encode(path)}&ref=${Uri.encode(ref.orEmpty())}"
+        "edit-file/${Uri.encode(owner)}/${Uri.encode(repo)}?path=${Uri.encode(path)}&ref=${Uri.encode(ref.orEmpty())}"
 
     fun codeSearch(owner: String, repo: String, ref: String? = null) =
-        "code-search/$owner/$repo?ref=${Uri.encode(ref.orEmpty())}"
+        "code-search/${Uri.encode(owner)}/${Uri.encode(repo)}?ref=${Uri.encode(ref.orEmpty())}"
 }

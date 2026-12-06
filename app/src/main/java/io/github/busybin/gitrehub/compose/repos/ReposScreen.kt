@@ -58,6 +58,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.busybin.gitrehub.R
+import io.github.busybin.gitrehub.compose.common.CachedContentBanner
+import io.github.busybin.gitrehub.compose.common.LoadMoreFooter
 import io.github.busybin.gitrehub.compose.common.AsyncContent
 import io.github.busybin.gitrehub.compose.common.EmptyView
 import io.github.busybin.gitrehub.compose.common.Hairline
@@ -162,6 +164,8 @@ private fun ReposList(
     val state by vm.state.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val loadingMore by vm.loadingMore.collectAsStateWithLifecycle()
+    val loadMoreError by vm.loadMoreError.collectAsStateWithLifecycle()
+    val refreshError by vm.refreshError.collectAsStateWithLifecycle()
     val hasMore by vm.hasMore.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     KeepTopOnRefresh(listState, refreshing)
@@ -183,11 +187,14 @@ private fun ReposList(
     }
 
     Column(modifier) {
+        if (refreshError != null) {
+            CachedContentBanner(onRetry = { vm.refresh() })
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = tokens.space3, vertical = tokens.space2),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             RepoFilter.entries.forEach { entry ->
@@ -229,12 +236,12 @@ private fun ReposList(
                             onUnstar = if (filter == RepoFilter.STARRED) ({ vm.unstar(repo) }) else null,
                         )
                     }
-                    if (loadingMore) {
+                    if (loadingMore || loadMoreError != null) {
                         item {
-                            Box(
-                                Modifier.fillMaxWidth().padding(16.dp),
-                                contentAlignment = Alignment.Center,
-                            ) { CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) }
+                            LoadMoreFooter(
+                                error = loadMoreError,
+                                onRetry = { vm.retryLoadMore() },
+                            )
                         }
                     }
                 }
@@ -251,6 +258,12 @@ fun RepoCard(
     favorite: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
     onUnstar: (() -> Unit)? = null,
+    /**
+     * Stars gained in the current window, for the trending screen only. Trending rows are parsed
+     * from the page HTML, which reports a real "N stars today"; showing just the total would throw
+     * away the one figure that makes that list meaningful.
+     */
+    delta: Long? = null,
 ) {
     val tokens = LocalTokens.current
     var menu by remember { mutableStateOf(false) }
@@ -345,10 +358,23 @@ fun RepoCard(
                     )
                     Spacer(Modifier.width(4.dp))
                     MetaText(compactNumber(repo.stargazersCount))
+                    if (delta != null && delta > 0) {
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            stringResource(R.string.m3_trending_delta, delta),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
-                MetaText(
-                    stringResource(R.string.m3_repos_updated_ago, relativeTime(repo.pushedAt ?: repo.updatedAt)),
-                )
+                // Trending rows carry no pushedAt/updatedAt: the page does not expose them, and
+                // "updated 0 seconds ago" would be a lie about data we never received.
+                val lastActivity = repo.pushedAt ?: repo.updatedAt
+                if (lastActivity != null) {
+                    MetaText(
+                        stringResource(R.string.m3_repos_updated_ago, relativeTime(lastActivity)),
+                    )
+                }
             }
             if (menu) {
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

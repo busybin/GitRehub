@@ -47,7 +47,7 @@ fun ChecksSummary(checks: List<CheckRun>, onClick: () -> Unit) {
         Text(
             text = stringResource(R.string.m3_checks_title),
             style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
         )
         if (passed > 0) {
             Text(

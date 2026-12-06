@@ -18,6 +18,7 @@ The components below are included or bundled and remain under their own licenses
 | AboutLibraries | Apache-2.0 |
 | Android Device Names | Apache-2.0 |
 | BetterLinkMovementExtended | Apache-2.0 |
+| Foxlet Translate 0.5.0 (vendored AAR, `app/libs/foxlet-v0.5.0.aar`) | MIT |
 
 Full license texts for the Gradle dependencies are shown in the app under
 **Settings → About → Licenses**.
@@ -32,3 +33,4 @@ Full license texts for the Gradle dependencies are shown in the app under
 | `assets/md/github*.css` | github-markdown-css | MIT |
 | `assets/emojis.json` | gemoji | MIT |
 | Vector icons | Material Symbols (Google) | Apache-2.0 |
+| `libs/foxlet-v0.5.0.aar` (`libfoxlet.so`, `libc++_shared.so`) | [Foxlet Translate](https://github.com/yinvoke/foxlet-translate) 0.5.0, Bergamot engine | MIT; bundled C++ runtime under the LLVM Apache-2.0-with-LLVM-exception |

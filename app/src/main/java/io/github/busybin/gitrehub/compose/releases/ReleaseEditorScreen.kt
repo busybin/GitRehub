@@ -113,7 +113,7 @@ fun ReleaseEditorScreen(
                     if (existing == null) R.string.m3_release_new else R.string.m3_release_edit
                 ),
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
             )
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(
