@@ -38,7 +38,7 @@ class WebLinksTest {
         assertEquals(avatar, WebLinks.resolve(base, avatar))
         val camo = "https://camo.githubusercontent.com/abc/68747470"
         assertEquals(camo, WebLinks.resolve(base, camo))
-        assertEquals("//cdn.example.com/x.png", WebLinks.resolve(base, "//cdn.example.com/x.png"))
+        assertEquals("https://cdn.example.com/x.png", WebLinks.resolve(base, "//cdn.example.com/x.png"))
         assertEquals("data:image/png;base64,AAAA", WebLinks.resolve(base, "data:image/png;base64,AAAA"))
         assertEquals("mailto:someone@example.com", WebLinks.resolve(base, "mailto:someone@example.com"))
         assertEquals("#anchor", WebLinks.resolve(base, "#anchor"))

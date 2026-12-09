@@ -18,11 +18,12 @@ import javax.crypto.spec.SecretKeySpec
  * them opens the file:
  *  - with the AndroidKeyStore key ([DeviceKey]) — silent unlock, but it dies with the device;
  *  - with a PBKDF2 key derived from a recovery passphrase the user sets;
- *  - **in the clear** ("keep the key in the backup", on by default) — a restored backup opens with
- *    no user input at all, at the cost of "whoever copies the backup can read the accounts".
+ *  - **in the clear** ("keep the key in the account file", off by default, opt-in in settings) —
+ *    a restored copy of the file opens with no user input at all, at the cost of "whoever copies
+ *    the file can read the accounts".
  *
  * The third one exists because a factory reset rebuilds the keystore and no backup tool can carry
- * it; the trade-off is opt-out in settings, not hidden.
+ * it; it is an explicit opt-in, not the default, because the file then carries its own key.
  *
  * Layout (big endian): magic "GHAE2" | flags | [device wrap] | [pass wrap] | [raw key] | body
  *   flags bit0 = device wrap, bit1 = pass wrap, bit2 = raw key
@@ -68,23 +69,39 @@ internal object AccountEnvelope {
 
     fun hasRawKey(bytes: ByteArray): Boolean = runCatching { parse(bytes).raw != null }.getOrDefault(false)
 
+    /** True when at least one wrapper can open [bytes]; a wrapperless envelope must never be saved. */
+    fun hasAnyWrapper(bytes: ByteArray): Boolean = runCatching {
+        val header = parse(bytes)
+        header.device != null || header.pass != null || header.raw != null
+    }.getOrDefault(false)
+
+    /** True when [device] alone can open [bytes], so the raw key is not load-bearing on this device. */
+    fun canOpenOnDevice(bytes: ByteArray, device: DeviceKey): Boolean {
+        val wrap = runCatching { parse(bytes).device }.getOrNull() ?: return false
+        return runCatching { device.unwrap(wrap) }.getOrNull() != null
+    }
+
     fun open(bytes: ByteArray, device: DeviceKey, passphrase: String? = null): Opened {
         val header = runCatching { parse(bytes) }.getOrNull() ?: return Opened.Unreadable
         val body = runCatching { bodyOf(bytes) }.getOrNull() ?: return Opened.Unreadable
+        // Try every wrapper's data key against the body, not just the first that unwraps: a
+        // stale device wrap (from an older data key) can unwrap cleanly yet fail the body,
+        // while the passphrase or raw wrapper still holds the right key.
         val candidates = buildList {
             header.device?.let { add(runCatching { device.unwrap(it) }.getOrNull()) }
             if (passphrase != null && header.pass != null) {
                 add(runCatching { unwrap(header.pass, passphrase) }.getOrNull())
             }
             header.raw?.let { add(it) }
+        }.filterNotNull().filter { it.size == DEK_BYTES }
+        for (dek in candidates) {
+            val plain = runCatching { aes(false, dek, body) }.getOrNull() ?: continue
+            return Opened.Ok(plain, dek)
         }
-        val dek = candidates.firstOrNull { it != null && it.size == DEK_BYTES }
-            ?: return if (header.pass != null) Opened.Locked else Opened.Unreadable
-        // A successful unwrap proves the data key is right. If the body still fails GCM, the file
-        // is damaged/tampered — no passphrase can fix that, and asking for one only shows a dialog
-        // that can never unlock it. Report it as unreadable instead.
-        val plain = runCatching { aes(false, dek, body) }.getOrNull() ?: return Opened.Unreadable
-        return Opened.Ok(plain, dek)
+        // No candidate opened the body. With a passphrase wrapper present the file may still be
+        // unlockable (wrong passphrase this time, or a dead device key), so ask for it; without
+        // one nothing can open the file and it is reported unreadable (kept aside by the caller).
+        return if (header.pass != null) Opened.Locked else Opened.Unreadable
     }
 
     fun seal(

@@ -604,11 +604,13 @@ private fun UpdateRow() {
         }
         return
     }
-    // Not rememberCoroutineScope: this row lives inside a collapsible section, so collapsing
-    // "About" cancelled the APK download silently (spinner gone, no toast, nothing installed).
-    // The scope has to outlive the composition of this row.
+    // Not rememberCoroutineScope, and deliberately never cancelled on dispose: this row lives
+    // inside a collapsible section, so tying the scope's life to the row (the previous
+    // DisposableEffect did exactly that) cancelled the APK download when "About" collapsed —
+    // spinner gone, no completion notification, partial file left behind. The scope is
+    // unreachable once the row leaves except through its running jobs, which finish by
+    // posting the install notification themselves.
     val scope = remember { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
-    DisposableEffect(Unit) { onDispose { scope.cancel() } }
     var result by remember { mutableStateOf<UpdateChecker.Result?>(null) }
     var downloading by remember { mutableStateOf(false) }
     val consent by UpdatePrefs.consent.collectAsStateWithLifecycle()
@@ -669,7 +671,14 @@ private fun UpdateRow() {
                         }
                         downloading = true
                         scope.launch {
-                            val file = runCatching { UpdateInstaller.download(context, apk, available.tag) }.getOrNull()
+                            val file = try {
+                                UpdateInstaller.download(context, apk, available.tag)
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                downloading = false
+                                throw cancelled
+                            } catch (failure: Throwable) {
+                                null
+                            }
                             downloading = false
                             val tap = file?.let { UpdateInstaller.installIntent(context, it) }
                             if (file == null || tap == null) {
@@ -756,7 +765,9 @@ private fun NotificationSettings() {
     // Which toggle asked for the permission: the callback has to enable that one, not always
     // "new message notifications". Enabling the wrong key left the foreground switch off while
     // silently turning the scheduled job back on.
-    var permissionForForeground by remember { mutableStateOf(false) }
+    // Saveable: rotating (or process death) while the system dialog is up must not reset this,
+    // or granting the permission enables the wrong toggle.
+    var permissionForForeground by rememberSaveable { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -991,7 +1002,9 @@ private fun RecoveryCard() {
                 }
             },
             onClear = {
-                if (TokenStore.clearRecoveryPassphrase()) hasPassphrase = false
+                val cleared = TokenStore.clearRecoveryPassphrase()
+                if (cleared) hasPassphrase = false
+                cleared
             },
             onDismiss = { show = false },
         )

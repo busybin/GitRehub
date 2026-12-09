@@ -1,6 +1,7 @@
 package io.github.busybin.gitrehub.core.auth
 
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -43,16 +44,33 @@ internal interface DeviceKey {
     }
 }
 
-/** AES-256-GCM with the per-app keystore alias. */
-internal object KeystoreDeviceKey : DeviceKey {
-    private const val PROVIDER = "AndroidKeyStore"
-    private const val ALIAS = "gitrehub.accounts"
+/**
+ * AES-256-GCM with a per-purpose keystore alias.
+ *
+ * One alias per purpose on purpose: a keystore reset (lock-screen change, factory reset)
+ * destroys every alias, but the two secrets behind them have very different recovery stories —
+ * the account data key has the recovery passphrase behind it, a translation API key is simply
+ * pasted in again. Sharing one alias would couple those fates for no benefit.
+ */
+internal class KeystoreDeviceKey(private val alias: String) : DeviceKey {
 
     override fun key(): SecretKey {
         val store = KeyStore.getInstance(PROVIDER).apply { load(null) }
-        (store.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        val existing = (store.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.secretKey
+        if (existing != null) {
+            // A lock-screen credential change can invalidate the key while the entry still
+            // exists: getEntry succeeds but every Cipher.init throws. Probe once here and
+            // rebuild the entry, instead of failing every wrap/unwrap (and re-asking for the
+            // recovery passphrase on every launch, since the device wrap can never be rewritten).
+            try {
+                Cipher.getInstance(TRANSFORMATION).init(Cipher.ENCRYPT_MODE, existing)
+                return existing
+            } catch (invalidated: KeyPermanentlyInvalidatedException) {
+                runCatching { store.deleteEntry(alias) }
+            }
+        }
         val spec = KeyGenParameterSpec.Builder(
-            ALIAS,
+            alias,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
         )
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -66,4 +84,14 @@ internal object KeystoreDeviceKey : DeviceKey {
 
     /** True when this device can no longer open [blob] with its own key. */
     fun canOpen(blob: ByteArray): Boolean = unwrap(blob) != null
+
+    companion object {
+        private const val PROVIDER = "AndroidKeyStore"
+
+        /** Wraps the account data key. This is the original alias; existing files use it. */
+        val accounts: KeystoreDeviceKey = KeystoreDeviceKey("gitrehub.accounts")
+
+        /** Wraps the translation endpoint API key, kept apart from the account key. */
+        val translate: KeystoreDeviceKey = KeystoreDeviceKey("gitrehub.translate")
+    }
 }

@@ -35,7 +35,7 @@ class TranslationCache(context: Context) {
         helper.readableDatabase.rawQuery(
             "SELECT translated FROM translations WHERE key = ?", arrayOf(key),
         ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-    }.getOrNull()
+    }.getOrNull()?.also { touch(listOf(key)) }
 
     /** Batch read; missing keys are simply absent from the result. */
     fun getMany(keys: Collection<String>): Map<String, String> {
@@ -52,7 +52,7 @@ class TranslationCache(context: Context) {
                 }
             }
             result
-        }.getOrDefault(emptyMap())
+        }.getOrDefault(emptyMap()).also { if (it.isNotEmpty()) touch(it.keys) }
     }
 
     fun put(key: String, translated: String, engineSignature: String) {
@@ -62,7 +62,7 @@ class TranslationCache(context: Context) {
                 put("translated", translated)
                 put("engine", engineSignature)
                 put("used_at", System.currentTimeMillis())
-                put("bytes", translated.length)
+                put("bytes", translated.toByteArray(Charsets.UTF_8).size)
             }
             helper.writableDatabase.insertWithOnConflict(
                 "translations", null, values, SQLiteDatabase.CONFLICT_REPLACE,
@@ -82,7 +82,7 @@ class TranslationCache(context: Context) {
                         put("translated", translated)
                         put("engine", signature)
                         put("used_at", System.currentTimeMillis())
-                        put("bytes", translated.length)
+                        put("bytes", translated.toByteArray(Charsets.UTF_8).size)
                     }
                     db.insertWithOnConflict(
                         "translations", null, values, SQLiteDatabase.CONFLICT_REPLACE,
@@ -95,7 +95,22 @@ class TranslationCache(context: Context) {
         }
     }
 
-    /** Total characters held, for the settings screen and the size cap. */
+    /** Marks [keys] as just used so trim() evicts by real recency, not insertion order. */
+    private fun touch(keys: Collection<String>) {
+        runCatching {
+            val db = helper.writableDatabase
+            val now = System.currentTimeMillis()
+            keys.chunked(400).forEach { chunk ->
+                val placeholders = chunk.joinToString(",") { "?" }
+                db.execSQL(
+                    "UPDATE translations SET used_at = ? WHERE key IN ($placeholders)",
+                    arrayOf<Any>(now) + chunk.toTypedArray(),
+                )
+            }
+        }
+    }
+
+    /** Total bytes held (UTF-8 length of the stored text), for the settings screen and the size cap. */
     fun bytes(): Long = runCatching {
         helper.readableDatabase.rawQuery("SELECT COALESCE(SUM(bytes), 0) FROM translations", null)
             .use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
@@ -126,7 +141,25 @@ class TranslationCache(context: Context) {
                 )
                 """.trimIndent(),
             )
-            if (bytes() > target) clear()
+            // The chunk above is sized to land near the target; if rows recorded before the
+            // UTF-8 byte accounting still leave us over the cap, keep deleting oldest chunks
+            // (bounded) instead of wiping everything, this run's fresh entries included.
+            var guard = 0
+            while (bytes() > maxBytes && guard < 10) {
+                db.execSQL(
+                    """
+                    DELETE FROM translations WHERE key IN (
+                        SELECT key FROM translations ORDER BY used_at ASC LIMIT (
+                            SELECT COUNT(*) FROM translations WHERE used_at < (
+                                SELECT used_at FROM translations ORDER BY used_at ASC
+                                LIMIT 1 OFFSET (SELECT COUNT(*) * 4 / 5 FROM translations)
+                            )
+                        )
+                    )
+                    """.trimIndent(),
+                )
+                guard++
+            }
         }
     }
 

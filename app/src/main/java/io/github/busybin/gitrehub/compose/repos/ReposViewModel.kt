@@ -28,6 +28,7 @@ enum class RepoFilter(@StringRes val labelRes: Int) {
 }
 
 class ReposViewModel : PagedViewModel<Repo>() {
+    override fun itemKey(item: Repo): Any? = item.fullName.ifBlank { null } ?: item.id.takeIf { it != 0L }
 
     var filter: RepoFilter = RepoFilter.MINE
         private set

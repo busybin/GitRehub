@@ -63,8 +63,12 @@ object Translators {
     fun cache(context: Context): TranslationCache =
         TranslationCache(context.applicationContext)
 
-    fun pipeline(context: Context): TranslationPipeline =
-        TranslationPipeline(context.applicationContext, current(context), cache(context))
+    fun pipeline(context: Context, useCache: Boolean = true): TranslationPipeline =
+        TranslationPipeline(
+            context.applicationContext,
+            current(context),
+            if (useCache) cache(context) else null,
+        )
 }
 
 /**
@@ -76,8 +80,13 @@ object Translators {
 class ReadmeTranslationState(
     private val scope: CoroutineScope,
     private val context: Context,
-    private val html: String,
+    htmlInitial: String,
+    /** Private repositories: never sent to a remote engine, never persisted in the plain cache. */
+    private val isPrivateRepo: Boolean = false,
 ) {
+    /** The README this state belongs to; updated by [onHtmlChanged] when a refresh swaps it. */
+    var html by mutableStateOf(htmlInitial)
+        private set
     /** The translated HTML, or null while nothing has come back yet. */
     var translatedHtml by mutableStateOf<String?>(null)
         private set
@@ -105,6 +114,24 @@ class ReadmeTranslationState(
     /** Uptime of the last published intermediate document, see [PUBLISH_INTERVAL_MS]. */
     private var lastPublish = 0L
 
+    /**
+     * The README HTML changed under this state (pull-to-refresh, offline → online swap).
+     * The old behaviour kept translating — and forever showing — the FIRST html the screen
+     * ever saw: the state captured it in a constructor val, a blank first load made start()
+     * a permanent no-op, and after a refresh `translatedHtml ?: detail.readmeHtml` flipped
+     * back to the stale translation. New HTML resets everything (the cache still helps).
+     */
+    fun onHtmlChanged(newHtml: String) {
+        if (newHtml == html) return
+        cancel()
+        html = newHtml
+        translatedHtml = null
+        done = 0
+        total = 0
+        error = null
+        lastPublish = 0L
+    }
+
     /** Starts translating the current README into the configured language. */
     fun start() {
         if (running || html.isBlank()) return
@@ -131,7 +158,16 @@ class ReadmeTranslationState(
                         )
                     }
                 }
-                val pipeline = Translators.pipeline(context)
+                // A private README must never leave the device for a remote endpoint, manual
+                // button included (AUTO mode was already gated in the screen; this is the
+                // same rule at the engine boundary so no caller can bypass it).
+                if (isPrivateRepo && TranslatePrefs.engine.value != TranslateEngine.ON_DEVICE) {
+                    throw TranslationException(
+                        context.getString(R.string.m3_translate_private_blocked),
+                        TranslationException.Kind.UNAVAILABLE,
+                    )
+                }
+                val pipeline = Translators.pipeline(context, useCache = !isPrivateRepo)
                 val result = pipeline.translate(
                     html,
                     target,
@@ -144,18 +180,30 @@ class ReadmeTranslationState(
                     // one (hundreds of milliseconds on a large page), so the page stuttered once
                     // per batch while it filled in. Throttle the intermediate documents: the batch
                     // results keep accumulating in the pipeline, and the next publish carries them.
-                    done = partial.translated + partial.cached
+                    done = partial.translated + partial.cached + partial.skipped
+                    total = done + partial.failed
+                    // Surface partial failures instead of dropping them: some paragraphs
+                    // translated, others kept the source text, and the reader must know.
+                    if (partial.error != null) error = partial.error
                     val now = android.os.SystemClock.uptimeMillis()
-                    if (translatedHtml == null || now - lastPublish >= PUBLISH_INTERVAL_MS) {
+                    if (partial.hasTranslation &&
+                        (translatedHtml == null || now - lastPublish >= PUBLISH_INTERVAL_MS)
+                    ) {
                         lastPublish = now
                         translatedHtml = partial.html
                     }
                 }
                 // The result is the complete document: publish it even if the batch loop ended
-                // inside the throttle window, so the last paragraphs are never left out.
-                translatedHtml = result.html
-                done = result.translated + result.cached
-                error = if (result.hasTranslation) null else result.error
+                // inside the throttle window, so the last paragraphs are never left out. But
+                // only publish when something was actually translated — publishing the
+                // untouched original flipped the button to "show original" on total failure.
+                if (result.hasTranslation) translatedHtml = result.html
+                done = result.translated + result.cached + result.skipped
+                total = done + result.failed
+                error = result.error ?: if (result.hasTranslation) null else TranslationException(
+                    "Translation produced no usable text.",
+                    TranslationException.Kind.BAD_ANSWER,
+                )
             } catch (e: Throwable) {
                 error = e
             } finally {

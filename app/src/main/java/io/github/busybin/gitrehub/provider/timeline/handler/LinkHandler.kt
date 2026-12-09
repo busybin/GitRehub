@@ -27,13 +27,9 @@ class LinkHandler(
             // SchemeParser cannot route the click.
             val url = WebLinks.resolve(linkBaseUrl, href) ?: href
             spannableStringBuilder.setSpan(LinkSpan(url, linkColor), start, end, 33)
-        } else if (node.text != null) {
-            spannableStringBuilder.setSpan(
-                LinkSpan(
-                    "https://github.com/" + node.text.toString(),
-                    linkColor
-                ), start, end, 33
-            )
         }
+        // No href (`<a name="top">`, `<a id="…">`): plain text only. The old fallback wrapped
+        // the visible text itself as `https://github.com/<text>`, turning raw-HTML anchors
+        // into spoofed links (visible "owner/repo" jumping to that repo).
     }
 }

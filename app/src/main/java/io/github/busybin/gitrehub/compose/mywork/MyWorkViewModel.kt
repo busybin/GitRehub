@@ -34,6 +34,7 @@ enum class MyWorkSection(@StringRes val labelRes: Int, val query: (String) -> St
  * (`assignee:`, `review-requested:`, `mentions:`, `author:`), so no repository walk is required.
  */
 class MyWorkViewModel : PagedViewModel<Issue>() {
+    override fun itemKey(item: Issue): Any? = item.id.takeIf { it != 0L }
 
     private val _section = MutableStateFlow(MyWorkSection.ASSIGNED)
     val section: StateFlow<MyWorkSection> = _section.asStateFlow()

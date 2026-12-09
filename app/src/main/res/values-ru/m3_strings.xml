@@ -1186,8 +1186,9 @@
     <string name="m3_recovery_set_desc">Добавляет фразу, которая позволит открыть сохранённые аккаунты после сброса или перепрошивки. Одна резервная копия не поможет: ключ устройства в неё не попадает. Храните её в надёжном месте.</string>
     <string name="m3_recovery_remove">Удалить</string>
     <string name="m3_recovery_wrong">Неверная фраза</string>
-    <string name="m3_recovery_key_in_backup">Хранить ключ аккаунта в резервной копии</string>
-    <string name="m3_recovery_key_in_backup_desc">Тогда восстановленная копия входит без лишних шагов. Зато любой, кто скопирует файл, прочитает аккаунты; отключите, если копии лежат не в надёжном месте.</string>
+    <string name="m3_recovery_key_in_backup">Хранить ключ аккаунта в файле аккаунтов</string>
+    <string name="m3_recovery_key_in_backup_desc">Только для копии самого файла аккаунтов, например restic-дампа данных приложения: системный бэкап Android и экспорт настроек приложения этот файл никогда не содержат. Любой, кто скопирует файл, сможет прочитать аккаунты. Выключено: для восстановленной копии нужна фраза восстановления.</string>
+    <string name="m3_recovery_remove_blocked">Сначала включите «Хранить ключ аккаунта в файле аккаунтов» или сохраните фразу восстановления. Без одного из двух восстановленную копию открыть нельзя.</string>
     <string name="m3_recovery_set_confirm">Задать пароль восстановления</string>
     <string name="m3_recovery_too_short">Не менее 8 символов.</string>
     <string name="m3_recovery_set_failed">Не удалось сохранить пароль. Попробуйте снова.</string>
@@ -1235,6 +1236,7 @@
     <string name="m3_translate_model_name">Модель</string>
     <string name="m3_translate_api_key">Ключ API</string>
     <string name="m3_translate_api_key_desc">Хранится зашифрованным на устройстве. Оставьте пустым для локального сервера без ключа.</string>
+    <string name="m3_translate_key_save_failed">Не удалось надёжно сохранить ключ API. После перезапуска приложения он может отсутствовать; проверьте место и повторите.</string>
     <string name="m3_translate_show_original_desc">Выкл. показывает только перевод. С оригиналом проще сверять термины и код.</string>
     <string name="m3_translate_cache">Кэш переводов</string>
     <string name="m3_translate_cache_desc">%1$s в %2$d абзацах. Переводы переиспользуются между репозиториями.</string>
@@ -1248,6 +1250,7 @@
     <string name="m3_translate_failed_title">Не удалось перевести</string>
     <string name="m3_translate_failed_hint">Проверьте движок в «Настройки → Перевод README» и убедитесь, что локальная модель скачана.</string>
     <string name="m3_translate_needs_model">Сначала скачайте локальную модель: «Настройки → Перевод README».</string>
+    <string name="m3_translate_private_blocked">Приватные репозитории никогда не отправляются в удалённый сервис перевода. Переключитесь на локальный движок, чтобы перевести этот README.</string>
     <string name="m3_translate_needs_arm64">Локальный перевод требует Android 9+ и 64-битного ARM-устройства.</string>
     <string name="m3_translate_device_model_clear">Удалить локальную модель</string>
     <string name="m3_trending_delta">+%1$s сегодня</string>

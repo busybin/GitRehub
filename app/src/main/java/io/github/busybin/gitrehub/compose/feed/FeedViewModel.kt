@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
  * De-duplicated by id (and by content between sources 1/2 and 3), newest first.
  */
 class FeedViewModel : PagedViewModel<Event>() {
+    override fun itemKey(item: Event): Any? = item.id.takeIf { it != 0L }
 
     private var login: String? = null
     private val seenIds = mutableSetOf<Long>()

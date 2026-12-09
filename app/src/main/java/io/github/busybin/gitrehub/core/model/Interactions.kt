@@ -21,7 +21,9 @@ internal fun parseInteractions(root: JsonElement, format: Json): List<Event> {
     val me = viewer.login.takeIf { it.isNotBlank() } ?: return emptyList()
 
     val out = mutableListOf<Event>()
-    for (repoNode in viewer.repositories?.nodes.orEmpty()) {
+    for (rawRepoNode in viewer.repositories?.nodes.orEmpty()) {
+        // A deleted account appears as a null node; skip it instead of failing the decode.
+        val repoNode = rawRepoNode ?: continue
         val fullName = repoNode.nameWithOwner.takeIf { it.contains('/') } ?: continue
         val repo = EventRepo(
             name = fullName.substringAfter('/'),
@@ -29,14 +31,14 @@ internal fun parseInteractions(root: JsonElement, format: Json): List<Event> {
         )
 
         repoNode.stargazers?.edges.orEmpty().forEach { edge ->
-            val at = edge.starredAt ?: return@forEach
+            val at = edge?.starredAt ?: return@forEach
             val who = edge.node ?: return@forEach
             if (who.login.isBlank() || who.login == me) return@forEach
             out += synthesized(EventType.WatchEvent, who, repo, at, me)
         }
 
         repoNode.forks?.nodes.orEmpty().forEach { fork ->
-            val at = fork.createdAt ?: return@forEach
+            val at = fork?.createdAt ?: return@forEach
             val who = fork.owner ?: return@forEach
             if (who.login.isBlank() || who.login == me) return@forEach
             val forkedFullName = fork.nameWithOwner.takeIf { it.contains('/') }
@@ -52,11 +54,11 @@ internal fun parseInteractions(root: JsonElement, format: Json): List<Event> {
 
         // GraphQL `issues` also returns pull requests; skip those numbers or each PR appears twice.
         val pullRequestNumbers = repoNode.pullRequests?.nodes.orEmpty()
-            .mapNotNull { it.number.takeIf { number -> number > 0 } }
+            .mapNotNull { it?.number?.takeIf { number -> number > 0 } }
             .toSet()
 
         repoNode.pullRequests?.nodes.orEmpty().forEach { pull ->
-            val at = pull.createdAt ?: return@forEach
+            val at = pull?.createdAt ?: return@forEach
             val who = pull.author ?: return@forEach
             if (who.login.isBlank() || who.login == me) return@forEach
             out += synthesized(
@@ -72,6 +74,7 @@ internal fun parseInteractions(root: JsonElement, format: Json): List<Event> {
         }
 
         repoNode.issues?.nodes.orEmpty().forEach { issue ->
+            issue ?: return@forEach
             if (issue.number <= 0 || issue.number in pullRequestNumbers) return@forEach
             val at = issue.createdAt ?: return@forEach
             val who = issue.author ?: return@forEach
@@ -114,14 +117,15 @@ internal fun parseRepoWatchers(root: JsonElement, format: Json): List<RepoWatche
     val viewer = runCatching { format.decodeFromJsonElement(InteractionEnvelope.serializer(), root) }
         .getOrNull()?.viewer ?: return emptyList()
     return viewer.repositories?.nodes.orEmpty().mapNotNull { node ->
+        node ?: return@mapNotNull null
         val fullName = node.nameWithOwner.takeIf { it.contains('/') } ?: return@mapNotNull null
         RepoWatchers(
             repo = fullName,
             totalCount = node.watchers?.totalCount ?: 0,
             watchers = node.watchers?.nodes.orEmpty()
                 .mapNotNull { user ->
-                    user.login.takeIf { it.isNotBlank() }
-                        ?.let { RepoWatcher(it, user.avatarUrl) }
+                    user?.login?.takeIf { it.isNotBlank() }
+                        ?.let { RepoWatcher(it, user?.avatarUrl) }
                 },
         )
     }
@@ -165,7 +169,7 @@ private data class InteractionViewer(
 )
 
 @Serializable
-private data class InteractionRepos(val nodes: List<InteractionRepo> = emptyList())
+private data class InteractionRepos(val nodes: List<InteractionRepo?> = emptyList())
 
 @Serializable
 private data class InteractionRepo(
@@ -180,11 +184,11 @@ private data class InteractionRepo(
 @Serializable
 private data class InteractionWatchers(
     val totalCount: Int = 0,
-    val nodes: List<InteractionUser> = emptyList(),
+    val nodes: List<InteractionUser?> = emptyList(),
 )
 
 @Serializable
-private data class InteractionStargazers(val edges: List<InteractionStarEdge> = emptyList())
+private data class InteractionStargazers(val edges: List<InteractionStarEdge?> = emptyList())
 
 @Serializable
 private data class InteractionStarEdge(
@@ -193,7 +197,7 @@ private data class InteractionStarEdge(
 )
 
 @Serializable
-private data class InteractionForks(val nodes: List<InteractionFork> = emptyList())
+private data class InteractionForks(val nodes: List<InteractionFork?> = emptyList())
 
 @Serializable
 private data class InteractionFork(
@@ -203,7 +207,7 @@ private data class InteractionFork(
 )
 
 @Serializable
-private data class InteractionSubjects(val nodes: List<InteractionSubject> = emptyList())
+private data class InteractionSubjects(val nodes: List<InteractionSubject?> = emptyList())
 
 @Serializable
 private data class InteractionSubject(

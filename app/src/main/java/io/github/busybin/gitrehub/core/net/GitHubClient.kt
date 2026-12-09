@@ -24,8 +24,11 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.nio.charset.Charset
 
 /** One decoded answer plus the headers the callers care about (pagination, scopes). */
 data class ApiResponse<T>(
@@ -66,6 +69,15 @@ object GitHubClient {
     }
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    /**
+     * Status for "the server answered but the payload would not decode". Deliberately distinct
+     * from 0 (offline): a write GitHub accepted must not be retried as if it never arrived.
+     */
+    const val PARSE_ERROR_STATUS = -1
+
+    /** Ceiling for whole-body text reads (JSON answers, README HTML, gist raw files). */
+    private const val MAX_TEXT_BYTES = 16L * 1024 * 1024
 
     /** Authenticated with whatever token the session currently holds (see [HttpProvider]). */
     private val sharedClient: OkHttpClient by lazy { HttpProvider.provideOkHttpClient() }
@@ -120,7 +132,7 @@ object GitHubClient {
         token: String? = null,
     ): ApiResponse<T> =
         withContext(Dispatchers.IO) {
-            val path = url.trim().substringAfter("://", url).substringAfter('/', "")
+            val path = payloadPath(url)
             val target = (apiRoot + "/" + path).toHttpUrl()
             val (body, headers) = execute(
                 Request.Builder().url(target).get().build(),
@@ -199,7 +211,11 @@ object GitHubClient {
             throw ApiException(ApiError(0, e.message ?: e.javaClass.simpleName), e)
         }
         response.use { r ->
-            val text = r.body?.string().orEmpty()
+            val text = try {
+                r.body?.readTextLimited() ?: ""
+            } catch (e: IOException) {
+                throw ApiException(ApiError(0, e.message ?: e.javaClass.simpleName), e)
+            }
             if (!r.isSuccessful) throw errorFor(r.code, text, r.headers)
             RawResponse(r.code, text)
         }
@@ -208,7 +224,7 @@ object GitHubClient {
     /** Raw text at an absolute API URL taken from a payload (file contents, `blob_url`). */
     suspend fun getTextUrl(url: String, accept: String? = null): String =
         withContext(Dispatchers.IO) {
-            val path = url.trim().substringAfter("://", url).substringAfter('/', "")
+            val path = payloadPath(url)
             val builder = Request.Builder().url(apiRoot + "/" + path).get()
             if (accept != null) builder.header("Accept", accept)
             execute(builder.build(), token = null, cacheOnly = false).first
@@ -227,7 +243,7 @@ object GitHubClient {
         }
         response.use { r ->
             if (!r.isSuccessful) {
-                throw errorFor(r.code, r.body?.string().orEmpty(), r.headers)
+                throw errorFor(r.code, r.body?.let { runCatching { it.readTextLimited(1_000_000) }.getOrDefault("") }.orEmpty(), r.headers)
             }
             val declared = r.body?.contentLength() ?: -1
             if (declared > maxBytes) throw ApiException(413, "Response is too large")
@@ -271,7 +287,7 @@ object GitHubClient {
                 throw ApiException(ApiError(0, e.message ?: e.javaClass.simpleName), e)
             }
             response.use { r ->
-                if (!r.isSuccessful) throw errorFor(r.code, r.body?.string().orEmpty(), r.headers)
+                if (!r.isSuccessful) throw errorFor(r.code, r.body?.let { runCatching { it.readTextLimited(1_000_000) }.getOrDefault("") }.orEmpty(), r.headers)
                 val body = r.body ?: throw ApiException(0, "Empty response")
                 val declared = body.contentLength()
                 if (declared > maxBytes) throw ApiException(413, "Response is too large")
@@ -341,7 +357,7 @@ object GitHubClient {
             ).toString().toRequestBody(jsonMediaType)
             val (body, _) = execute(Request.Builder().url(graphQlUrl).post(payload).build(), null, cacheOnly = false)
             val root = runCatching { json.parseToJsonElement(body).jsonObject }
-                .getOrElse { throw ApiException(0, "Could not read the response: ${it.message}") }
+                .getOrElse { throw ApiException(PARSE_ERROR_STATUS, "Could not read the response: ${it.message}") }
             val errors = root["errors"] as? JsonArray
             if (errors != null && errors.isNotEmpty()) {
                 val message = errors.firstOrNull()?.jsonObject?.get("message")?.jsonPrimitive?.content
@@ -354,7 +370,9 @@ object GitHubClient {
     private fun <T> decode(body: String, serializer: KSerializer<T>): T = try {
         json.decodeFromString(serializer, body)
     } catch (t: Throwable) {
-        throw ApiException(0, "Could not read the response: ${t.message}")
+        // NOT status 0: the server answered, so this is not "offline". Reporting it as offline
+        // made offline queues retry writes GitHub had already accepted (duplicate comments).
+        throw ApiException(PARSE_ERROR_STATUS, "Could not read the response: ${t.message}")
     }
 
     /** Performs the call; throws [ApiException] for anything that is not a 2xx answer. */
@@ -369,7 +387,14 @@ object GitHubClient {
             throw ApiException(ApiError(0, e.message ?: e.javaClass.simpleName), e)
         }
         response.use { r ->
-            val text = r.body?.string().orEmpty()
+            // A mid-body disconnect surfaces here, after execute() already succeeded: normalise
+            // it to the same offline ApiException so ApiException-only callers (exists probes,
+            // 404 checks) see the documented failure shape instead of a raw IOException.
+            val text = try {
+                r.body?.readTextLimited().orEmpty()
+            } catch (e: IOException) {
+                throw ApiException(ApiError(0, e.message ?: e.javaClass.simpleName), e)
+            }
             if (!r.isSuccessful) throw errorFor(r.code, text, r.headers)
             return text to r.headers
         }
@@ -385,7 +410,64 @@ object GitHubClient {
         }.getOrNull().orEmpty().ifBlank { "HTTP $code" }
         val remaining = headers["X-RateLimit-Remaining"]?.toIntOrNull()
         val reset = headers["X-RateLimit-Reset"]?.toLongOrNull()
-        val rateLimited = (code == 403 || code == 429) && remaining == 0
-        return ApiException(ApiError(code, message, rateLimited, reset))
+        // Secondary rate limits answer 429 (or 403) with Retry-After while the primary window
+        // still has quota left; those are rate limits too, with their own retry moment.
+        val retryAfterSeconds = headers["Retry-After"]?.toLongOrNull()?.takeIf { it >= 0 }
+        val rateLimited = code == 429 || retryAfterSeconds != null ||
+            ((code == 403) && remaining == 0)
+        val retryAt = when {
+            retryAfterSeconds != null -> System.currentTimeMillis() / 1000 + retryAfterSeconds
+            rateLimited -> reset
+            else -> null
+        }
+        val fullMessage = if (retryAfterSeconds != null) {
+            "$message (retry after ${retryAfterSeconds}s)"
+        } else {
+            message
+        }
+        return ApiException(ApiError(code, fullMessage, rateLimited, retryAt))
+    }
+
+    /**
+     * Path of an absolute payload URL, re-rootable on [apiRoot]. When the REST root itself has
+     * a path prefix (`https://ghe.example.com/api/v3`), payload URLs already contain it, so it
+     * is stripped before re-prefixing — otherwise the request goes to `/api/v3/api/v3/…`.
+     */
+    private fun payloadPath(url: String): String {
+        val path = url.trim().substringAfter("://", url).substringAfter('/', "")
+        val rootPath = runCatching { java.net.URI.create(apiRoot).path }
+            .getOrDefault("")
+            .trim('/')
+        if (rootPath.isEmpty()) return path
+        return when {
+            path == rootPath -> ""
+            path.startsWith("$rootPath/") -> path.substring(rootPath.length + 1)
+            else -> path
+        }
+    }
+
+    /**
+     * Reads the whole body as text with a hard size cap, honouring the declared charset.
+     * Throws [ApiException] 413 past [MAX_TEXT_BYTES]; stream IO errors stay [IOException]
+     * for the caller to normalise.
+     */
+    private fun ResponseBody.readTextLimited(maxBytes: Long = MAX_TEXT_BYTES): String {
+        val bytes = byteStream().use { input ->
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(16 * 1024)
+            var total = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+                if (total > maxBytes) throw ApiException(413, "Response is too large")
+                out.write(buffer, 0, read)
+            }
+            out.toByteArray()
+        }
+        val charset = contentType()?.charset()?.let { mediaCharset ->
+            runCatching { Charset.forName(mediaCharset.name()) }.getOrNull()
+        } ?: Charsets.UTF_8
+        return bytes.decodeToString(charset)
     }
 }

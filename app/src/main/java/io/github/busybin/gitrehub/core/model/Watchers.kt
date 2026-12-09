@@ -14,7 +14,8 @@ internal fun parseWatchers(root: JsonElement, format: Json): WatchersPage {
         format.decodeFromJsonElement(WatchersEnvelope.serializer(), root)
     }.getOrNull()?.repository?.watchers ?: return WatchersPage()
     return WatchersPage(
-        users = watchers.nodes.map { node ->
+        users = watchers.nodes.mapNotNull { node ->
+            node ?: return@mapNotNull null
             User(
                 // `databaseId` is null for apps and bots; the login hash keeps list keys unique.
                 id = node.databaseId ?: node.login.hashCode().toLong(),
@@ -36,7 +37,9 @@ private data class WatchersRepository(val watchers: WatchersConnection? = null)
 
 @Serializable
 private data class WatchersConnection(
-    val nodes: List<WatchersNode> = emptyList(),
+    // GraphQL puts a null node in the array for a deleted account; one null element must not
+    // fail decoding the whole page.
+    val nodes: List<WatchersNode?> = emptyList(),
     val pageInfo: WatchersPageInfo? = null,
 )
 

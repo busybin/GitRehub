@@ -14,6 +14,7 @@ import io.github.busybin.gitrehub.compose.data.DiscussionsDisabledException
  * does not have Discussions enabled, and the screen says so instead of "404 not found".
  */
 class DiscussionsViewModel : PagedViewModel<Discussion>() {
+    override fun itemKey(item: Discussion): Any? = item.number.takeIf { it != 0 }
 
     private var owner: String = ""
     private var repo: String = ""

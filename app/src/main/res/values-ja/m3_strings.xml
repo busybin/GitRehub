@@ -1172,8 +1172,9 @@ GitHub にはサードパーティ製クライアント向けのプッシュチ�
     <string name="m3_recovery_set_desc">初期化や再書き込みの後でも保存済みアカウントを開けるよう、パスフレーズを追加します。バックアップだけでは開けません。端末の鍵はバックアップされないためです。安全な場所に保管してください。</string>
     <string name="m3_recovery_remove">削除</string>
     <string name="m3_recovery_wrong">パスフレーズが違います</string>
-    <string name="m3_recovery_key_in_backup">アカウントの鍵をバックアップに保存</string>
-    <string name="m3_recovery_key_in_backup_desc">復元したバックアップでそのままサインインできます。代わりにファイルを入手した人はアカウントを読めます。バックアップの保管場所を信頼できないならオフにしてください。</string>
+    <string name="m3_recovery_key_in_backup">アカウントファイル内にアカウント鍵を保存</string>
+    <string name="m3_recovery_key_in_backup_desc">アプリデータの restic バックアップなど、アカウントファイル自体の写しだけが対象です。Android のシステムバックアップにもアプリ内の設定エクスポートにもこのファイルは含まれません。オンにすると、そのファイルをコピーした人はアカウントを読めます。オフの場合、復元した写しは回復用パスフレーズが必要です。</string>
+    <string name="m3_recovery_remove_blocked">まず「アカウントファイル内にアカウント鍵を保存」をオンにするか、パスフレーズを残してください。どちらもない場合、復元した写しは開けません。</string>
     <string name="m3_recovery_set_confirm">回復用パスフレーズを設定</string>
     <string name="m3_recovery_too_short">8文字以上で入力してください。</string>
     <string name="m3_recovery_set_failed">パスフレーズを保存できませんでした。もう一度お試しください。</string>
@@ -1221,6 +1222,7 @@ GitHub にはサードパーティ製クライアント向けのプッシュチ�
     <string name="m3_translate_model_name">モデル</string>
     <string name="m3_translate_api_key">API キー</string>
     <string name="m3_translate_api_key_desc">端末内に暗号化して保存します。キー不要のローカルサーバーなら空欄。</string>
+    <string name="m3_translate_key_save_failed">APIキーを安全に保存できませんでした。アプリ再起動後に失われている可能性があります。空き容量を確認して再試行してください。</string>
     <string name="m3_translate_show_original_desc">オフにすると翻訳だけを表示します。原文があると用語やコードを照合しやすいです。</string>
     <string name="m3_translate_cache">翻訳キャッシュ</string>
     <string name="m3_translate_cache_desc">キャッシュ %1$s、%2$d 段落。翻訳はリポジトリ間で再利用されます。</string>
@@ -1234,6 +1236,7 @@ GitHub にはサードパーティ製クライアント向けのプッシュチ�
     <string name="m3_translate_failed_title">翻訳に失敗しました</string>
     <string name="m3_translate_failed_hint">「設定 → README の翻訳」でエンジンを確認し、オンデバイスモデルがダウンロード済みか確認してください。</string>
     <string name="m3_translate_needs_model">先にオンデバイスモデルをダウンロードしてください：設定 → README の翻訳。</string>
+    <string name="m3_translate_private_blocked">プライベートリポジトリはリモート翻訳サービスに送信されません。このREADMEを翻訳するには、デバイス上のエンジンに切り替えてください。</string>
     <string name="m3_translate_needs_arm64">オンデバイス翻訳は Android 9 以上かつ 64 ビット ARM 端末が必要です。</string>
     <string name="m3_translate_device_model_clear">オンデバイスモデルを削除</string>
     <string name="m3_trending_delta">今日 +%1$s</string>

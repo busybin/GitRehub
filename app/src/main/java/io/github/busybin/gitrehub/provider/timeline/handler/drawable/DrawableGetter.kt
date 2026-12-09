@@ -50,9 +50,23 @@ class DrawableGetter(
      * 831 px wide. Coil never upscales a raster unless `allowInexactSize` is off (it is on by
      * default), so `maxWidth` here only ever *downsamples*.
      */
-    private val rasterSize: Size = Size(maxWidth.coerceAtLeast(1), Dimension.Undefined)
+    /**
+     * Hard ceiling for any decode height. Width was always clamped to the view, but height
+     * went in raw: a hostile or broken image declaring an astronomical height (viewBox
+     * `1×100000000`, `height="100000"`, a 1000×1000000 PNG) made Coil allocate gigabytes and
+     * the process died with an OutOfMemoryError that Coil's Exception handling cannot catch.
+     * Four view-widths is far taller than anything a README legitimately shows inline.
+     */
+    private val maxHeightPx: Int =
+        (maxWidth.toLong() * MAX_HEIGHT_FACTOR).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            .coerceAtLeast(1)
+
+    private fun clampHeightPx(px: Int): Int = px.coerceIn(1, maxHeightPx)
+
+    private val rasterSize: Size = Size(maxWidth.coerceAtLeast(1), maxHeightPx)
 
     private companion object {
+        const val MAX_HEIGHT_FACTOR = 4L
         /**
          * Probe pool. Four is enough to saturate a page of badges without opening dozens of sockets
          * at once; the queue absorbs a large README.
@@ -104,14 +118,19 @@ class DrawableGetter(
             return
         }
         if (cssSize == null) {
-            // No absolute width/height and no viewBox: Coil reports the document's own px size,
-            // and [applyImage] caps that instead of trusting it.
-            enqueue(url, textView, slot, size = null, kind = Kind.SVG_UNSIZED)
+            // No absolute width/height and no viewBox: bound the decode anyway — a sizeless
+            // document's natural size is attacker-controlled, and [applyImage] only caps the
+            // box AFTER the bitmap already exists.
+            enqueue(
+                url, textView, slot,
+                size = Size(maxWidth.coerceAtLeast(1), maxHeightPx),
+                kind = Kind.SVG_UNSIZED,
+            )
             return
         }
         val density = textView.resources.displayMetrics.density
         val width = (cssSize.first * density).roundToInt().coerceIn(1, maxWidth)
-        val height = (width * cssSize.second / cssSize.first).roundToInt().coerceAtLeast(1)
+        val height = clampHeightPx((width * cssSize.second / cssSize.first).roundToInt())
         enqueue(url, textView, slot, Size(width, height), kind = Kind.SVG_SIZED)
     }
 
@@ -119,10 +138,12 @@ class DrawableGetter(
     private fun requestedSize(textView: TextView): Size? {
         val density = textView.resources.displayMetrics.density
         val width = hints.widthCss?.let { (it * density).roundToInt().coerceIn(1, maxWidth) }
-        val height = hints.heightCss?.let { (it * density).roundToInt().coerceAtLeast(1) }
+        val height = hints.heightCss?.let { clampHeightPx((it * density).roundToInt()) }
         return when {
             width != null && height != null -> Size(width, height)
-            width != null -> Size(width, Dimension.Undefined)
+            // The undefined axis is bounded too: an unbounded height on a width-only request
+            // is exactly the 1000×1000000-PNG decode-to-OOM path.
+            width != null -> Size(width, maxHeightPx)
             height != null -> Size(Dimension.Undefined, height)
             else -> null
         }
@@ -135,16 +156,18 @@ class DrawableGetter(
     private fun vectorSize(textView: TextView, cssSize: Pair<Float, Float>?): Size? {
         val density = textView.resources.displayMetrics.density
         val width = hints.widthCss?.let { (it * density).roundToInt().coerceIn(1, maxWidth) }
-        val height = hints.heightCss?.let { (it * density).roundToInt().coerceAtLeast(1) }
+        val height = hints.heightCss?.let { clampHeightPx((it * density).roundToInt()) }
         return when {
             width != null && height != null -> Size(width, height)
             width != null -> {
                 val derived = cssSize?.let { (width.toFloat() * it.second / it.first).roundToInt() }
-                if (derived != null && derived > 0) Size(width, derived) else Size(width, Dimension.Undefined)
+                if (derived != null && derived > 0) Size(width, clampHeightPx(derived))
+                else Size(width, maxHeightPx)
             }
             height != null -> {
                 val derived = cssSize?.let { (height.toFloat() * it.first / it.second).roundToInt() }
-                if (derived != null && derived > 0) Size(derived, height) else Size(Dimension.Undefined, height)
+                if (derived != null && derived > 0) Size(derived.coerceIn(1, maxWidth.coerceAtLeast(1)), height)
+                else Size(maxWidth.coerceAtLeast(1), height)
             }
             else -> null
         }
@@ -240,11 +263,11 @@ class DrawableGetter(
     private fun hintBox(textView: TextView): Pair<Int, Int>? {
         val density = textView.resources.displayMetrics.density
         val width = hints.widthCss?.let { (it * density).roundToInt().coerceIn(1, maxWidth) }
-        val height = hints.heightCss?.let { (it * density).roundToInt().coerceAtLeast(1) }
+        val height = hints.heightCss?.let { clampHeightPx((it * density).roundToInt()) }
         return when {
             width != null && height != null -> width to height
-            width != null -> width to (width * 0.42f).roundToInt().coerceAtLeast(1)
-            height != null -> (height * 2.4f).roundToInt().coerceAtLeast(1) to height
+            width != null -> width to clampHeightPx((width * 0.42f).roundToInt())
+            height != null -> (height * 2.4f).roundToInt().coerceIn(1, maxWidth.coerceAtLeast(1)) to height
             else -> null
         }
     }

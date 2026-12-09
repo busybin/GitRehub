@@ -37,7 +37,7 @@ object RepoPackZip {
         archive: File,
         candidates: Map<String, RepoPackFile>,
         maxBytes: Long,
-        write: (path: String, bytes: ByteArray) -> Unit,
+        write: (path: String, bytes: ByteArray) -> Boolean,
         onProgress: (done: Int, total: Int, bytes: Long) -> Unit = { _, _, _ -> },
         shouldContinue: () -> Boolean = { true },
     ): Result {
@@ -58,8 +58,9 @@ object RepoPackZip {
                     processed += 1
                     val planned = candidates.getValue(path)
                     val data = readAtMost(zip, RepoPackRules.LARGE_MAX_BYTES, shouldContinue)
-                    if (data != null && data.isNotEmpty() && bytes + data.size <= maxBytes) {
+                    if (data != null && data.isNotEmpty() && bytes + data.size <= maxBytes &&
                         write(path, data)
+                    ) {
                         bytes += data.size
                         written[path] = planned.copy(size = data.size.toLong())
                     }
@@ -82,6 +83,11 @@ object RepoPackZip {
      * (`..`, absolute paths) is rejected by [RepoPacks.safePath].
      */
     private fun match(raw: String, candidates: Map<String, RepoPackFile>): String? {
+        // A file whose name literally contains a backslash must match by its raw name first:
+        // normalising `\` to `/` rewrote it into a directory path that never matches the
+        // planned (backslash-keyed) candidate, so the file was skipped on every sync.
+        val rawTrimmed = raw.trim('/')
+        if (rawTrimmed.isNotEmpty() && candidates.containsKey(rawTrimmed)) return rawTrimmed
         val clean = raw.replace('\\', '/').trim('/')
         if (clean.isBlank()) return null
         val direct = RepoPacks.safePath(clean)

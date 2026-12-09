@@ -43,7 +43,7 @@ class RepoPackZipTest {
             archive = archive,
             candidates = candidates,
             maxBytes = maxBytes,
-            write = { path, data -> written[path] = String(data) },
+            write = { path, data -> written[path] = String(data); true },
         )
         return result to written
     }

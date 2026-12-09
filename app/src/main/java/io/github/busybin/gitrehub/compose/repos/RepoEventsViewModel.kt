@@ -13,6 +13,7 @@ import io.github.busybin.gitrehub.core.net.hasMoreEvents
  * GitHub only keeps the last 90 days / 300 events, so there is not much to page through.
  */
 class RepoEventsViewModel : PagedViewModel<Event>() {
+    override fun itemKey(item: Event): Any? = item.id.takeIf { it != 0L }
 
     private var owner = ""
     private var repo = ""

@@ -89,14 +89,7 @@ class NotificationSchedulerJobTask : JobService() {
         val inboxes = round.inboxes
         val unread = inboxes.flatMap { it.threads }.filter { it.unread }
         // Read on the web or through a notification action: the shade row is gone before this run.
-        pruneStale(
-            unreadIds = unread.mapTo(HashSet()) { it.numericId },
-            // Threads the poller saw at all (read or unread) in this window. A thread missing from
-            // the response was not necessarily read — it may simply be older than `since` (7 days),
-            // and cancelling it made unresolved review requests silently leave the shade.
-            seenIds = inboxes.flatMapTo(HashSet()) { inbox -> inbox.threads.map { it.numericId } },
-            failedLogins = round.failed,
-        )
+        pruneStale(inboxes = inboxes, failedLogins = round.failed)
         if (unread.isEmpty()) {
             finishJob(job)
             return
@@ -111,21 +104,31 @@ class NotificationSchedulerJobTask : JobService() {
      * notifications, and then skipped every thread it had ever seen — so the shade emptied out every
      * few minutes and only new threads came back.
      */
-    private fun pruneStale(unreadIds: Set<Long>, seenIds: Set<Long>, failedLogins: Set<String>) {
-        // A failed request leaves that account's inbox unknown; cancelling its rows would turn a
-        // network error into "notifications disappeared". Rows it no longer has go on a later round.
-        if (failedLogins.isNotEmpty()) return
+    private fun pruneStale(
+        inboxes: List<NotificationPoller.Inbox>,
+        failedLogins: Set<String>,
+    ) {
         val posted = NotifiedThreads.ids()
         if (posted.isEmpty()) return
-        // Only a thread that is *in the window and read* may be taken down. `posted - unreadIds`
-        // alone also matched threads that had merely aged out of the 7-day window, which is why
-        // older unresolved rows vanished on their own.
+        // Prune per account: a failed request leaves that account's inbox unknown (cancelling
+        // its rows would turn a network error into "notifications disappeared"), but it must
+        // not block pruning the accounts that did answer this round.
+        val answered = inboxes.filter { it.login !in failedLogins }
+        val unreadIds = answered
+            .flatMap { it.threads }.filter { it.unread }
+            .mapTo(HashSet()) { it.numericId }
+        // Threads the poller saw at all (read or unread) in this window. A thread missing from
+        // the response was not necessarily read — it may simply be older than `since` (7 days),
+        // and cancelling it made unresolved review requests silently leave the shade. Only a
+        // thread that is *in the window and read* may be taken down.
+        val seenIds = answered.flatMapTo(HashSet()) { inbox -> inbox.threads.map { it.numericId } }
         val stale = NotificationPoller.stale(posted, unreadIds).filter { it in seenIds }.toSet()
         val manager = getSystemService(NotificationManager::class.java) ?: return
         stale.forEach { manager.cancel(NotificationActions.managerId(it)) }
         if (stale.isNotEmpty()) NotifiedThreads.forget(stale)
         // Summaries only exist while their group has rows; an empty inbox clears all of them.
-        if (unreadIds.isEmpty()) {
+        // A failed account's unread count is unknown, so its summaries stay until it answers.
+        if (unreadIds.isEmpty() && failedLogins.isEmpty()) {
             NotifyChannel.entries.forEach { manager.cancel(NotifyChannel.summaryId(it)) }
         }
     }

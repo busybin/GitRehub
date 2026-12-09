@@ -18,6 +18,7 @@ import io.github.busybin.gitrehub.helper.PrefHelper.init
 import io.github.busybin.gitrehub.helper.TypeFaceHelper.generateTypeface
 import io.github.busybin.gitrehub.provider.colors.ColorsProvider
 import io.github.busybin.gitrehub.provider.rest.interceptors.ImageAuthInterceptor
+import io.github.busybin.gitrehub.provider.rest.interceptors.SvgSizeCapInterceptor
 import io.github.busybin.gitrehub.provider.rest.interceptors.WifiOnlyImageInterceptor
 import io.github.busybin.gitrehub.provider.crash.Report
 import io.github.busybin.gitrehub.provider.emoji.EmojiStore
@@ -66,11 +67,13 @@ class App : Application(), ImageLoaderFactory {
             add(GifDecoder.Factory())
             add(SvgDecoder.Factory())
         }
-        // README images of private repositories need the token (see ImageAuthInterceptor).
+        // README images of private repositories need the token (see ImageAuthInterceptor);
+        // SVG bodies are byte-capped before Coil's unbounded SVG parser sees them.
         .okHttpClient {
             OkHttpClient.Builder()
                 .addInterceptor(WifiOnlyImageInterceptor(this))
                 .addInterceptor(ImageAuthInterceptor())
+                .addInterceptor(SvgSizeCapInterceptor())
                 .build()
         }
         .build()

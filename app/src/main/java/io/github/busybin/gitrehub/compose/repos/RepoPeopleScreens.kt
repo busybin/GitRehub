@@ -57,6 +57,7 @@ import io.github.busybin.gitrehub.helper.BrowserLauncher
 
 /** Who starred a repository. */
 class StargazersViewModel : PagedViewModel<User>() {
+    override fun itemKey(item: User): Any? = item.login.ifBlank { null }
     private var owner = ""
     private var repo = ""
 
@@ -80,6 +81,7 @@ class StargazersViewModel : PagedViewModel<User>() {
 
 /** Who contributed to a repository (each row carries the commit count GitHub reports). */
 class ContributorsViewModel : PagedViewModel<User>() {
+    override fun itemKey(item: User): Any? = item.login.ifBlank { null }
     private var owner = ""
     private var repo = ""
 
@@ -98,6 +100,7 @@ class ContributorsViewModel : PagedViewModel<User>() {
 
 /** The forks of a repository. */
 class ForksViewModel : PagedViewModel<Repo>() {
+    override fun itemKey(item: Repo): Any? = item.fullName.ifBlank { null }
     private var owner = ""
     private var repo = ""
 
@@ -175,6 +178,7 @@ fun ContributorsScreen(owner: String, repo: String, onOpenUser: (String) -> Unit
  * repositories), so this list comes from GraphQL, which is readable for every public repository.
  */
 class WatchersViewModel : PagedViewModel<User>() {
+    override fun itemKey(item: User): Any? = item.login.ifBlank { null }
     private var owner = ""
     private var repo = ""
     private var cursor: String? = null

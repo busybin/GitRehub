@@ -41,16 +41,30 @@ class SearchViewModel : ViewModel() {
     private var lastQuery: String = ""
     private var lastScope: SearchScope = SearchScope.REPOS
 
+    /** Bumped per search; a slow earlier answer must never overwrite a newer scope's results. */
+    private var generation = 0
+
+    /** The query+scope [_state] actually holds, so the repeat guard cannot lock in a stale mix. */
+    private var readyFor: Pair<String, SearchScope>? = null
+
     fun search(query: String, scope: SearchScope, force: Boolean = false) {
         val q = query.trim()
         if (q.isEmpty()) {
+            generation++
+            readyFor = null
             _state.value = null
             return
         }
-        if (!force && q == lastQuery && scope == lastScope && _state.value is LoadState.Ready) return
+        if (!force && readyFor == (q to scope) && _state.value is LoadState.Ready) return
         lastQuery = q
         lastScope = scope
-        viewModelScope.launchLoad({ _state.value = it }) {
+        val gen = ++generation
+        viewModelScope.launchLoad({
+            if (gen == generation) {
+                _state.value = it
+                if (it is LoadState.Ready) readyFor = q to scope
+            }
+        }) {
             when (scope) {
                 SearchScope.REPOS -> GitHubApi.searchRepos(q, page = 1)
                     .value.items.map { SearchItem.RepoHit(it) }

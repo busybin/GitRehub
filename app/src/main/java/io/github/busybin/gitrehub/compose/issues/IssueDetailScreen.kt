@@ -124,7 +124,10 @@ fun IssueDetailScreen(
     /** Reports whether the loaded thread is a pull request, for the canonical share URL. */
     onPullDetected: ((Boolean) -> Unit)? = null,
 ) {
-    val vm: IssueDetailViewModel = viewModel()
+    // Keyed by thread: in the wide notifications pane this screen is reused for whichever thread
+    // is selected, and an unkeyed VM (keyed only by the nav entry) carried the previous thread's
+    // messages/reactions into the next one.
+    val vm: IssueDetailViewModel = viewModel(key = "$owner/$repo#$number")
     val state by vm.state.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()

@@ -1178,8 +1178,9 @@ O GitHub não tem canal de push para clientes de terceiros, então isto é uma c
     <string name="m3_recovery_set_desc">Adiciona uma frase que permite reabrir as contas salvas após uma restauração de fábrica ou reinstalação do sistema. O backup sozinho não resolve: a chave do aparelho nunca é copiada. Guarde-a em local seguro.</string>
     <string name="m3_recovery_remove">Remover</string>
     <string name="m3_recovery_wrong">Frase incorreta</string>
-    <string name="m3_recovery_key_in_backup">Manter a chave da conta no backup</string>
-    <string name="m3_recovery_key_in_backup_desc">Um backup restaurado entra sem passo extra. Quem copiar o arquivo pode ler as contas; desative se os backups não estiverem em local confiável.</string>
+    <string name="m3_recovery_key_in_backup">Manter a chave da conta no arquivo de contas</string>
+    <string name="m3_recovery_key_in_backup_desc">Apenas para uma cópia do próprio arquivo de contas, como um dump restic dos dados do app — o backup do sistema Android e a exportação de configurações nunca o contêm. Quem copiar esse arquivo poderá ler as contas. Desativado: uma cópia restaurada precisa da frase de recuperação.</string>
+    <string name="m3_recovery_remove_blocked">Ative primeiro “Manter a chave da conta no arquivo de contas” ou mantenha a frase de recuperação. Sem um dos dois, uma cópia restaurada não pode ser aberta.</string>
     <string name="m3_recovery_set_confirm">Definir senha de recuperação</string>
     <string name="m3_recovery_too_short">Use pelo menos 8 caracteres.</string>
     <string name="m3_recovery_set_failed">Não foi possível salvar a senha. Tente novamente.</string>
@@ -1227,6 +1228,7 @@ O GitHub não tem canal de push para clientes de terceiros, então isto é uma c
     <string name="m3_translate_model_name">Modelo</string>
     <string name="m3_translate_api_key">Chave de API</string>
     <string name="m3_translate_api_key_desc">Guardada criptografada neste aparelho. Deixe vazia para um servidor local sem chave.</string>
+    <string name="m3_translate_key_save_failed">Não foi possível salvar a chave de API com segurança. Ela pode não estar após reiniciar o app; verifique o espaço e tente de novo.</string>
     <string name="m3_translate_show_original_desc">Desligado mostra só a tradução. Manter o original facilita conferir termos e código.</string>
     <string name="m3_translate_cache">Cache de tradução</string>
     <string name="m3_translate_cache_desc">%1$s em %2$d parágrafos. As traduções são reaproveitadas entre repositórios.</string>
@@ -1240,6 +1242,7 @@ O GitHub não tem canal de push para clientes de terceiros, então isto é uma c
     <string name="m3_translate_failed_title">Falha na tradução</string>
     <string name="m3_translate_failed_hint">Verifique o motor em Configurações → Tradução de README e confirme que o modelo local foi baixado.</string>
     <string name="m3_translate_needs_model">Baixe o modelo local primeiro: Configurações → Tradução de README.</string>
+    <string name="m3_translate_private_blocked">Repositórios privados nunca são enviados a um serviço de tradução remoto. Mude para o mecanismo no dispositivo para traduzir este README.</string>
     <string name="m3_translate_needs_arm64">A tradução local exige Android 9 ou superior em um dispositivo ARM de 64 bits.</string>
     <string name="m3_translate_device_model_clear">Excluir o modelo local</string>
     <string name="m3_trending_delta">+%1$s hoje</string>

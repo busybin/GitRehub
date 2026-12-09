@@ -64,7 +64,12 @@ data class ImageHints(
                 val colon = declaration.indexOf(':')
                 if (colon <= 0) continue
                 val name = declaration.substring(0, colon).trim().lowercase()
-                val value = declaration.substring(colon + 1).trim()
+                // `!important` is emphasis, not part of the value: `120px !important` must
+                // still parse as 120px (it used to fail every shape check and drop the hint).
+                var value = declaration.substring(colon + 1).trim()
+                if (value.lowercase().endsWith("!important")) {
+                    value = value.dropLast("!important".length).trim()
+                }
                 if (name.isNotEmpty() && value.isNotEmpty()) result[name] = value
             }
             return result

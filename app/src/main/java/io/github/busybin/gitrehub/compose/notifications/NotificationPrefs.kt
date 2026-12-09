@@ -73,7 +73,11 @@ object NotificationPrefs {
         // The legacy scheduler reads this same key.
         NotificationSchedulerJobTask.scheduleJob(context)
         if (!enabled) {
-            // Turning everything off also stops the foreground service.
+            // Turning everything off also stops the foreground service AND clears its own
+            // preference: leaving it set let ensureService() restart the poller on the next
+            // launch (and keep notifying) although the master switch was off.
+            PrefHelper.putAny(KEY_FOREGROUND, false)
+            _foreground.value = false
             NotificationForegroundService.stop(context)
             runCatching { NotificationPoster.clearThreadRows(context) }
         }
@@ -97,6 +101,10 @@ object NotificationPrefs {
      * do not fire at once; disabling schedules it again.
      */
     fun setForegroundEnabled(context: Context, enabled: Boolean) {
+        // The foreground poller is a faster flavour of the same notifications: with the master
+        // switch off it must not be switchable on (the switch would otherwise notify while the
+        // user believes notifications are off).
+        if (enabled && !_enabled.value) return
         PrefHelper.putAny(KEY_FOREGROUND, enabled)
         _foreground.value = enabled
         // The service needs a foreground notification, so POST_NOTIFICATIONS is required (caller requests it).
@@ -111,7 +119,7 @@ object NotificationPrefs {
 
     /** Called when the app returns to foreground to sync the service with the preference. */
     fun ensureService(context: Context) {
-        if (_foreground.value) {
+        if (_foreground.value && _enabled.value) {
             NotificationForegroundService.start(context)
             // The job may have been re-armed by App.onCreate before this ran; only one poller may live.
             NotificationSchedulerJobTask.cancelAll(context)

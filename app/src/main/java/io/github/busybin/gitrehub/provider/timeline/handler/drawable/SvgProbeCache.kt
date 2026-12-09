@@ -1,5 +1,6 @@
 package io.github.busybin.gitrehub.provider.timeline.handler.drawable
 
+import io.github.busybin.gitrehub.helper.PrefGetter
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -42,45 +43,92 @@ internal object SvgProbeCache {
     /** Visible for tests: drop everything, so one test cannot pollute the next. */
     fun clear() = cache.clear()
 
-    private fun read(url: String): Probe {
+    /**
+     * One probe round trip. Returns null for "indeterminate" (non-2xx, deadline, IO error):
+     * the caller then treats the URL as raster for THIS render only and caches nothing, so a
+     * later render probes again. Only definitive answers are cached: an SVG document (by head
+     * bytes or a declared svg content type), or a 2xx answer whose declared raster type or
+     * non-SVG head settles it. (Previously a 404's `text/html` type and an `octet-stream` SVG
+     * both short-circuited to a permanently cached "raster".)
+     */
+    private fun read(url: String): Probe? {
         val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        val deadlineNanos = System.nanoTime() + DEADLINE_MS * 1_000_000L
         connection.connectTimeout = TIMEOUT_MS
         connection.readTimeout = TIMEOUT_MS
         // Ask for the SVG source, not a rendered raster. GitHub's camo and shields.io both serve
         // the document as-is to a plain GET.
         connection.setRequestProperty("Accept", "image/svg+xml,image/*;q=0.8,*/*;q=0.5")
         connection.setRequestProperty("User-Agent", "Mozilla/5.0")
+        // Private-repository raw images answer 404 anonymously. Send the session token under
+        // exactly the host rule Coil uses (ImageAuthInterceptor) — never to arbitrary hosts.
+        val host = runCatching { java.net.URI.create(url).host }.getOrNull()
+        if (host in AUTH_HOSTS) {
+            PrefGetter.token?.takeIf { it.isNotBlank() }?.let { token ->
+                connection.setRequestProperty("Authorization", "token $token")
+            }
+        }
         connection.instanceFollowRedirects = true
         // Force the header exchange: `contentType` is read from the response, and without
         // connecting first it is null, which would silently disable the short-circuit below.
         connection.connect()
+        val code = runCatching { connection.responseCode }.getOrDefault(-1)
+        if (code !in 200..299) {
+            connection.disconnect()
+            return null
+        }
         val contentType = connection.contentType?.lowercase().orEmpty()
         // The answer is in the type the server reports. camo URLs carry no extension, so a
         // screenshot used to be downloaded in full — as a String — just to learn that it is a PNG.
-        // Deciding here keeps the probe to one header exchange for every raster image.
-        if (contentType.isNotEmpty() && !contentType.contains("svg")) {
+        // Deciding here keeps the probe to one header exchange for every declared raster type.
+        // `octet-stream` proves nothing either way, so those still go through the head check.
+        if (contentType.isNotEmpty() &&
+            !contentType.contains("svg") &&
+            !contentType.contains("octet-stream")
+        ) {
             connection.disconnect()
             return Probe(isSvg = false, size = null)
         }
         // Only the document head matters (the root element and its width/height), so read a short
         // prefix: an SVG badge is ~1 KB, and a mislabelled bitmap must not be buffered whole.
-        return connection.inputStream.use { stream ->
-            // readNBytes is API 33; minSdk is 26, so read a bounded prefix by hand.
-            val head = headOf(stream, SvgProbe.PROBE_BYTES).toString(Charsets.UTF_8)
-            if (!SvgProbe.isSvgDocument(head)) {
-                Probe(isSvg = false, size = null)
-            } else {
-                Probe(isSvg = true, size = SvgProbe.svgSize(head))
+        val headBytes = try {
+            connection.inputStream.use { stream ->
+                headOf(stream, connection, SvgProbe.PROBE_BYTES, deadlineNanos)
             }
+        } catch (_: Exception) {
+            connection.disconnect()
+            null
+        } ?: run {
+            connection.disconnect()
+            return null
+        }
+        val head = headBytes.toString(Charsets.UTF_8)
+        return when {
+            SvgProbe.isSvgDocument(head) -> Probe(isSvg = true, size = SvgProbe.svgSize(head))
+            contentType.contains("svg") -> Probe(isSvg = true, size = SvgProbe.svgSize(head))
+            else -> Probe(isSvg = false, size = null)
         }
     }
 
-    /** Reads at most [limit] bytes, stopping at end of stream. */
-    private fun headOf(stream: java.io.InputStream, limit: Int): ByteArray {
+    /**
+     * Reads at most [limit] bytes, stopping at end of stream OR at [deadlineNanos]. A server
+     * dripping one byte every few seconds previously held one of only four probe threads
+     * forever (each individual read stayed under the socket timeout), starving every later
+     * probe behind it. Returns null when the deadline ran out.
+     */
+    private fun headOf(
+        stream: java.io.InputStream,
+        connection: java.net.HttpURLConnection,
+        limit: Int,
+        deadlineNanos: Long,
+    ): ByteArray? {
         val out = java.io.ByteArrayOutputStream(minOf(limit, 8192))
         val chunk = ByteArray(minOf(limit, 8192))
         var remaining = limit
         while (remaining > 0) {
+            val remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L
+            if (remainingMs <= 0) return null
+            connection.readTimeout = remainingMs.toInt().coerceIn(1, TIMEOUT_MS)
             val read = stream.read(chunk, 0, minOf(remaining, chunk.size))
             if (read <= 0) break
             out.write(chunk, 0, read)
@@ -88,6 +136,11 @@ internal object SvgProbeCache {
         }
         return out.toByteArray()
     }
-
     private const val TIMEOUT_MS = 8000
+
+    /** Whole-probe deadline (connect + head read), independent of per-read socket timeouts. */
+    private const val DEADLINE_MS = 8000L
+
+    /** Hosts that may receive the session token, mirroring ImageAuthInterceptor. */
+    private val AUTH_HOSTS = setOf("raw.githubusercontent.com", "user-images.githubusercontent.com")
 }

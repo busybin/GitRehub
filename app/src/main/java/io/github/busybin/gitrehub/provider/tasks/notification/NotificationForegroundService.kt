@@ -87,7 +87,7 @@ class NotificationForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private suspend fun poll() {
-        if (!Session.isLoggedIn) return
+        if (!Session.isLoggedIn || !NotificationPrefs.enabled.value) return
         val round = NotificationPoller.fetch(since = ParseDateFormat.lastWeekDate) ?: return
         val inboxes = round.inboxes
         val total = NotificationPoller.unreadCount(inboxes)
@@ -118,12 +118,36 @@ class NotificationForegroundService : Service() {
         val live = inboxes.map { it.login }.toSet()
         previousUnread.keys.retainAll(live)
         baselined.retainAll(live)
+        // Threads read in the app or on the web must lose their shade rows here too; only the
+        // interval job pruned them, so foreground mode accumulated read rows forever.
+        pruneStale(inboxes, round.failed)
         if (fresh.isNotEmpty()) {
             val distinct = fresh.distinctBy { it.second.numericId }.take(5)
             notifyNew(distinct, total)
             NotifiedThreads.remember(fresh.map { it.second.numericId })
         }
         updatePersistent(total)
+    }
+
+    /**
+     * Removes this poller's own rows for threads that are in the window and no longer unread.
+     * Mirrors the interval job's pruning, per account so one failed inbox blocks nothing else.
+     */
+    private fun pruneStale(inboxes: List<NotificationPoller.Inbox>, failedLogins: Set<String>) {
+        val posted = NotifiedThreads.ids()
+        if (posted.isEmpty()) return
+        val answered = inboxes.filter { it.login !in failedLogins }
+        val unreadIds = answered
+            .flatMap { it.threads }.filter { it.unread }
+            .mapTo(HashSet()) { it.numericId }
+        val seenIds = answered.flatMapTo(HashSet()) { inbox -> inbox.threads.map { it.numericId } }
+        val stale = NotificationPoller.stale(posted, unreadIds).filter { it in seenIds }.toSet()
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        stale.forEach { manager.cancel(NotificationActions.managerId(it)) }
+        if (stale.isNotEmpty()) NotifiedThreads.forget(stale)
+        if (unreadIds.isEmpty() && failedLogins.isEmpty()) {
+            NotifyChannel.entries.forEach { manager.cancel(NotifyChannel.summaryId(it)) }
+        }
     }
 
     private fun notifyNew(items: List<Pair<String, Notification>>, unreadTotal: Int) {

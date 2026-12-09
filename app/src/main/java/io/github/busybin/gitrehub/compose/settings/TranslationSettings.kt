@@ -37,7 +37,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import io.github.busybin.gitrehub.R
 import io.github.busybin.gitrehub.compose.common.Translators
 import io.github.busybin.gitrehub.compose.common.formatBytes
@@ -89,10 +93,16 @@ fun TranslationSettings() {
     var cacheCount by remember { mutableIntStateOf(0) }
     var testing by remember { mutableStateOf(false) }
 
-    fun refreshCache() {
+    // API-key save state: debounced + off the main thread + failures surface (see field).
+    var apiKeyError by remember { mutableStateOf(false) }
+    var pendingKeySave by remember { mutableStateOf<Job?>(null) }
+
+    /** Cache stats touch SQLite; keep them off the main thread. */
+    suspend fun refreshCache() {
         val cache = TranslationCache(context.applicationContext)
-        cacheBytes = cache.bytes()
-        cacheCount = cache.count()
+        val (bytes, count) = withContext(Dispatchers.IO) { cache.bytes() to cache.count() }
+        cacheBytes = bytes
+        cacheCount = count
     }
     LaunchedEffect(Unit) { refreshCache() }
 
@@ -279,9 +289,16 @@ fun TranslationSettings() {
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = apiKey,
-                        onValueChange = {
-                            apiKey = it
-                            TranslatePrefs.setApiKey(it)
+                        onValueChange = { value ->
+                            apiKey = value
+                            // Debounced and off-main: the keystore wrap per keystroke stuttered
+                            // typing, and a failed save was completely silent.
+                            pendingKeySave?.cancel()
+                            pendingKeySave = scope.launch {
+                                delay(500)
+                                val ok = withContext(Dispatchers.IO) { TranslatePrefs.setApiKey(value) }
+                                apiKeyError = !ok
+                            }
                         },
                         label = { Text(stringResource(R.string.m3_translate_api_key)) },
                         singleLine = true,
@@ -295,6 +312,14 @@ fun TranslationSettings() {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (apiKeyError) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            stringResource(R.string.m3_translate_key_save_failed),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(
                         enabled = !testing,
@@ -361,13 +386,17 @@ fun TranslationSettings() {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
                     onClick = {
-                        TranslationCache(context.applicationContext).clear()
-                        refreshCache()
-                        Toast.makeText(
-                            context,
-                            R.string.m3_translate_cache_cleared,
-                            Toast.LENGTH_SHORT,
-                        ).show()
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                TranslationCache(context.applicationContext).clear()
+                            }
+                            refreshCache()
+                            Toast.makeText(
+                                context,
+                                R.string.m3_translate_cache_cleared,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
                     },
                 ) { Text(stringResource(R.string.m3_translate_cache_clear)) }
                 if (engine == TranslateEngine.ON_DEVICE && deviceSupported) {

@@ -56,6 +56,36 @@ object Routes {
     const val EDIT_FILE = "edit-file/{owner}/{repo}?path={path}&ref={ref}"
     const val CODE_SEARCH = "code-search/{owner}/{repo}?ref={ref}"
 
+    /** Read-only top-level destinations an external link or shortcut may legitimately open. */
+    private val EXTERNAL_SIMPLE = setOf(
+        FEED, REPOS, MY_WORK, TRENDING, NOTIFICATIONS, PROFILE, SEARCH, SHARE, DRAFTS, SAVED, "gists",
+    )
+
+    /** Parameterised content destinations (first segment) an external link may open. */
+    private val EXTERNAL_PARAMETERISED = setOf(
+        "user", "repo", "issues", "issue", "pr-files", "commit", "commits", "releases",
+        "compare", "discussions", "discussion", "actions", "run-logs", "branches",
+        "stargazers", "watchers", "forks", "contributors", "repo-activity", "insights",
+        "code", "file", "file-history", "code-search", "labels", "milestones", "gist",
+        "saved-thread",
+    )
+
+    /**
+     * Whether [route] may be honoured when it arrives from outside the app (an intent extra
+     * anyone installed can set). Content screens only: settings, account management and every
+     * write/edit destination stay unreachable from an external intent, so a hostile app cannot
+     * park the user on a phishing-shaped copy of one of those screens.
+     */
+    fun isExternalRoute(route: String): Boolean {
+        if (route.isEmpty() || route.length > 1024) return false
+        if (route.startsWith("/") || route.contains("://") || route.contains('\\')) return false
+        if (route.any { it <= ' ' }) return false
+        val path = route.substringBefore('?')
+        if (path.split('/').any { it.isEmpty() || it == "." || it == ".." }) return false
+        val first = path.substringBefore('/')
+        return first in EXTERNAL_SIMPLE || first in EXTERNAL_PARAMETERISED
+    }
+
     fun repo(owner: String, name: String) = "repo/$owner/$name"
 
     fun user(login: String) = "user/${Uri.encode(login)}"

@@ -124,25 +124,48 @@ object TranslatePrefs {
 
     fun hasApiKey(): Boolean = apiKey().isNotBlank()
 
-    /** Decrypted key, or empty. A blob that this device cannot open is treated as "no key". */
+    /**
+     * Decrypted key, or empty. A blob that this device cannot open is treated as "no key".
+     *
+     * The blob is wrapped with the dedicated `gitrehub.translate` keystore alias. Blobs written
+     * before that alias existed were wrapped with the accounts alias, so those are still read
+     * (and immediately re-wrapped under the new alias) instead of forcing the user to paste the
+     * key again after an update.
+     */
     fun apiKey(): String {
         val blob = PrefHelper.getString(KEY_API_KEY_BLOB) ?: return ""
         return runCatching {
             val bytes = Base64.getDecoder().decode(blob)
-            val plain = KeystoreDeviceKey.unwrap(bytes) ?: return ""
+            val plain = KeystoreDeviceKey.translate.unwrap(bytes)
+                ?: KeystoreDeviceKey.accounts.unwrap(bytes)?.also { migrateApiKeyBlob(it) }
+                ?: return ""
             String(plain, Charsets.UTF_8)
         }.getOrDefault("")
     }
 
-    fun setApiKey(value: String) {
-        if (value.isBlank()) {
-            PrefHelper.clearKey<String>(KEY_API_KEY_BLOB)
-            return
-        }
+    private fun migrateApiKeyBlob(plain: ByteArray) {
         runCatching {
-            val wrapped = KeystoreDeviceKey.wrap(value.toByteArray(Charsets.UTF_8)) ?: return@runCatching
+            val wrapped = KeystoreDeviceKey.translate.wrap(plain) ?: return
             PrefHelper.putAny(KEY_API_KEY_BLOB, Base64.getEncoder().encodeToString(wrapped))
         }
+    }
+
+    /**
+     * @return false when the keystore wrap failed and nothing was stored. Callers that save
+     * per keystroke used to swallow this, so a key that would never survive a restart looked
+     * saved. Blank clears and reports success.
+     */
+    fun setApiKey(value: String): Boolean {
+        if (value.isBlank()) {
+            PrefHelper.clearKey<String>(KEY_API_KEY_BLOB)
+            return true
+        }
+        return runCatching {
+            val wrapped = KeystoreDeviceKey.translate.wrap(value.toByteArray(Charsets.UTF_8))
+                ?: return@runCatching false
+            PrefHelper.putAny(KEY_API_KEY_BLOB, Base64.getEncoder().encodeToString(wrapped))
+            true
+        }.getOrDefault(false)
     }
 
     /** Drops every translation preference; used by "reset settings". */

@@ -33,6 +33,9 @@ object HtmlSegmenter {
         "noscript", "textarea", "template", "iframe", "object", "canvas",
     )
 
+    /** Inline skipped tags: their content is never sent, but they do not split the sentence/block. */
+    private val INLINE_SKIP = setOf("code", "kbd", "samp", "var", "tt")
+
     /** Tags that close the current text run (a heading and a paragraph are separate blocks). */
     private val BLOCK_TAGS = setOf(
         "p", "div", "li", "td", "th", "tr", "table", "ul", "ol",
@@ -102,9 +105,12 @@ object HtmlSegmenter {
                 val isClosing = tag.length > 1 && tag[1] == '/'
                 val selfClosing = tag.endsWith("/>") || isVoid(tag)
                 if (name in SKIP_SUBTREE) {
-                    // An opening code/pre tag ends the current run, then suppresses until it closes.
+                    // Block-level skipped subtrees (pre, script, …) end the current block;
+                    // inline ones (code, kbd, …) only end the current run, so the sentence
+                    // around them stays ONE block and is translated with its context intact
+                    // instead of as fragments ("Run" / "and wait.") that read as nonsense.
                     if (!isClosing && !selfClosing) {
-                        flush(i)
+                        if (name in INLINE_SKIP) closeRun() else flush(i)
                         skipDepth++
                     } else if (isClosing) {
                         if (skipDepth > 0) skipDepth--
@@ -167,14 +173,18 @@ object HtmlSegmenter {
                 out.append(html, cursor, block.insertAt)
                 out.append("<$TRANSLATION_TAG class=\"tr\">").append(safe).append("</$TRANSLATION_TAG>")
             } else {
-                val first = block.runs.first()
-                out.append(html, cursor, first.first)
-                out.append(safe)
-                var copied = first.last + 1
-                for (run in block.runs.drop(1)) {
+                // The whole translation goes into the LAST run and every earlier run's text is
+                // dropped (its markup stays). Putting it in the first run turned the sentence
+                // around a link/emphasis into that element's text and deleted the rest.
+                val last = block.runs.last()
+                var copied = cursor
+                for (run in block.runs.dropLast(1)) {
                     out.append(html, copied, run.first)
                     copied = run.last + 1
                 }
+                out.append(html, copied, last.first)
+                out.append(safe)
+                copied = last.last + 1
                 out.append(html, copied, block.insertAt)
             }
             cursor = block.insertAt
@@ -243,12 +253,16 @@ object HtmlSegmenter {
     private fun textOf(html: String, runs: List<IntRange>): String {
         val sb = StringBuilder()
         runs.forEachIndexed { index, run ->
-            if (index > 0 && sb.isNotEmpty() &&
-                sb.last().isLetterOrDigit() && html[run.first].isLetterOrDigit()
+            // Runs split by inline markup often carry their own surrounding spaces; joining
+            // them verbatim produced double spaces ("Run  and wait.").
+            val piece = html.substring(run.first, run.last + 1)
+                .let { if (sb.isNotEmpty() && sb.last() == ' ') it.trimStart() else it }
+            if (index > 0 && sb.isNotEmpty() && piece.isNotEmpty() &&
+                sb.last().isLetterOrDigit() && piece.first().isLetterOrDigit()
             ) {
                 sb.append(' ')
             }
-            sb.append(html, run.first, run.last + 1)
+            sb.append(piece)
         }
         return sb.toString().trim()
     }

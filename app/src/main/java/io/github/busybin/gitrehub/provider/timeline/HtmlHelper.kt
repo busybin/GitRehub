@@ -169,18 +169,63 @@ object HtmlHelper {
         return mySpanner
     }
 
-    /** Blocks GitHub hides behind "show more" in notification mails, plus paragraph breaks. */
-    private val HIDDEN_BLOCKS = listOf(
-        Regex("""<span class="email-hidden-toggle">.*?</span>""", RegexOption.DOT_MATCHES_ALL),
-        Regex("""<div class="email-(?:quoted-reply|signature-reply)">.*?</div>""", RegexOption.DOT_MATCHES_ALL),
-        Regex("""<div class="email-hidden-reply"[^>]*>.*?</div>""", RegexOption.DOT_MATCHES_ALL),
+    /**
+     * Blocks GitHub hides behind "show more" in notification mails: opener prefix → closer.
+     * Stripped by a single forward scan (see [stripHiddenBlocks]); first closer wins, matching
+     * the old non-greedy regexes' behaviour.
+     */
+    private val HIDDEN_OPENERS = listOf(
+        "<span class=\"email-hidden-toggle\">" to "</span>",
+        "<div class=\"email-quoted-reply\">" to "</div>",
+        "<div class=\"email-signature-reply\">" to "</div>",
+        "<div class=\"email-hidden-reply\"" to "</div>",
     )
+
+    /**
+     * Removes hidden blocks in one forward pass. The old lazy-regex-per-pattern replace was
+     * O(n × starts): ~28000 unclosed `<div class="email-quoted-reply">` literals made every
+     * start scan to EOF on the main thread (ANR). Here each closer search scans to EOF at
+     * most once — once a closer is known absent from the rest of the text it is never
+     * searched for again — and an unclosed opener is kept verbatim, exactly as before.
+     */
+    private fun stripHiddenBlocks(source: String): String {
+        val out = StringBuilder(source.length)
+        val deadClosers = HashSet<String>()
+        var cursor = 0
+        while (cursor < source.length) {
+            var openAt = -1
+            var openerLen = 0
+            var closeTag = ""
+            for ((prefix, close) in HIDDEN_OPENERS) {
+                if (close in deadClosers) continue
+                val idx = source.indexOf(prefix, cursor)
+                if (idx >= 0 && (openAt < 0 || idx < openAt)) {
+                    openAt = idx
+                    openerLen = prefix.length
+                    closeTag = close
+                }
+            }
+            if (openAt < 0) break
+            val closeAt = source.indexOf(closeTag, openAt + openerLen)
+            if (closeAt < 0) {
+                // No closer exists beyond here: keep from this opener onward untouched and
+                // only look for the OTHER block kinds after it.
+                deadClosers += closeTag
+                out.append(source, cursor, openAt + openerLen)
+                cursor = openAt + openerLen
+                continue
+            }
+            out.append(source, cursor, openAt)
+            cursor = closeAt + closeTag.length
+        }
+        out.append(source, cursor, source.length)
+        return out.toString()
+    }
 
     fun format(html: String?): CharSequence {
         val source = html ?: return ""
         if (source.isEmpty()) return ""
-        var text = source
-        HIDDEN_BLOCKS.forEach { text = it.replace(text, "") }
+        var text = stripHiddenBlocks(source)
         text = text.replace("<p>", "<br>").replace("</p>", "<br>")
         while (text.startsWith("<br>")) text = text.removePrefix("<br>")
         while (text.endsWith("<br>")) text = text.removeSuffix("<br>")

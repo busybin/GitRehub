@@ -38,7 +38,12 @@ object WebLinks {
      * @return the resolved URL, or [url] unchanged when there is no base to resolve against.
      */
     fun resolve(baseUrl: String?, url: String?): String? {
-        if (url.isNullOrBlank() || isAbsolute(url)) return url
+        if (url.isNullOrBlank()) return url
+        // Protocol-relative URLs (`//cdn.example.com/badge.png`) are "absolute" for the
+        // isAbsolute check but nothing downstream can fetch them scheme-less (Coil needs an
+        // HttpUrl, the probe dies on a malformed URL, clicks match no handler). Give them https.
+        if (url.startsWith("//")) return "https:$url"
+        if (isAbsolute(url)) return url
         if (url.startsWith("/")) return "https://github.com$url"
         val base = baseUrl?.takeIf { it.isNotBlank() } ?: return url
         return base.trimEnd('/') + "/" + url.removePrefix("./")

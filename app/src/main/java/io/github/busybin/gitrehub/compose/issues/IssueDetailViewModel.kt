@@ -129,11 +129,17 @@ class IssueDetailViewModel : ViewModel() {
     private var key: String = ""
     private var optionsKey: String = ""
 
+    /** Bumped per load; in the wide notifications pane the selected thread can switch while a slow fetch is in flight, and its late answer must not land on the new thread. */
+    private var generation = 0
+
     fun load(owner: String, repo: String, number: Int, force: Boolean = false) {
         val newKey = "$owner/$repo#$number"
         if (!force && key == newKey && _state.value is LoadState.Ready) return
         key = newKey
-        viewModelScope.launchLoad({ _state.value = it }) { fetch(owner, repo, number) }
+        val gen = ++generation
+        viewModelScope.launchLoad({
+            if (gen == generation) _state.value = it
+        }) { fetch(owner, repo, number) }
     }
 
     fun consumeMessage() {
@@ -156,15 +162,23 @@ class IssueDetailViewModel : ViewModel() {
                     ManageOptions(labels, assignees, milestones)
                 }
             }
-            _options.value = result.getOrElse { ManageOptions(failed = true) }
+            // Another repository may have been selected while these candidates loaded.
+            if (optionsKey == newKey) {
+                _options.value = result.getOrElse { ManageOptions(failed = true) }
+            }
         }
     }
 
     /** Silent reload after a successful write: skips LoadState.Loading so the screen does not flash. */
     private fun refresh(owner: String, repo: String, number: Int) {
+        val refreshKey = "$owner/$repo#$number"
+        val gen = generation
         viewModelScope.launch {
             runCatching { withContext(Dispatchers.IO) { fetch(owner, repo, number) } }
-                .onSuccess { _state.value = LoadState.Ready(it) }
+                .onSuccess {
+                    // The user may have switched threads while the write's reload ran.
+                    if (gen == generation && key == refreshKey) _state.value = LoadState.Ready(it)
+                }
         }
     }
 
@@ -187,6 +201,14 @@ class IssueDetailViewModel : ViewModel() {
                 refresh(owner, repo, number)
             }.onFailure {
                 val status = (it as? ApiException)?.error?.status ?: 0
+                if (status == -1) {
+                    // GitHub answered but the payload would not decode: the comment was in all
+                    // likelihood created. Report success and reload instead of queueing a
+                    // duplicate (DraftQueue applies the same rule to retries).
+                    _message.value = WriteMessage(UiText.res(R.string.m3_write_comment_done), error = false)
+                    refresh(owner, repo, number)
+                    return@launch
+                }
                 // Keep the text for every answer that did not create the comment. A 403 is
                 // usually a locked thread: keep it too, but mark it so it is not retried silently.
                 if (status == 0 || status == 401 || status == 403 || status == 429 || status >= 500) {

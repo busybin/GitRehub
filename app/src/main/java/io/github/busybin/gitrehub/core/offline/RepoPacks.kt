@@ -192,19 +192,22 @@ object RepoPacks {
     }
 
     /** Writes one fetched file into the staging tree; a failed write aborts the whole sync. */
-    fun writeText(context: Context, meta: RepoPackMeta, path: String, text: String) {
+    fun writeText(context: Context, meta: RepoPackMeta, path: String, text: String): Boolean =
         writeBytes(context, meta, path, text.toByteArray(Charsets.UTF_8))
-    }
 
     /**
      * Byte-level write used by the zipball path. The archive already contains UTF-8 bytes, so this
      * avoids decoding and re-encoding every file just to compute its size.
+     *
+     * @return false when [path] is unsafe and nothing was written — callers must not record
+     * the file as packed (the pack would otherwise list a file that is not on disk).
      */
-    fun writeBytes(context: Context, meta: RepoPackMeta, path: String, data: ByteArray) {
-        val safe = safePath(path) ?: return
+    fun writeBytes(context: Context, meta: RepoPackMeta, path: String, data: ByteArray): Boolean {
+        val safe = safePath(path) ?: return false
         val out = File(File(stagingDir(context, meta), "files"), safe)
         out.parentFile?.mkdirs()
         out.writeBytes(data)
+        return true
     }
 
     /** Flips auto-sync for one published pack without touching its files. */
@@ -246,11 +249,14 @@ object RepoPacks {
         val metadataBytes = listOf(repoJson, treeJson, issuesJson, readme)
             .sumOf { it.toByteArray(Charsets.UTF_8).size.toLong() } + 512
         val finalMeta = meta.copy(bytes = meta.bytes + metadataBytes)
-        File(staging, "meta.json").writeText(json.encodeToString(finalMeta))
-        File(staging, "repo.json").writeText(repoJson)
-        File(staging, "tree.json").writeText(treeJson)
-        readmeHtml?.let { File(staging, "readme.html").writeText(it) }
-        File(staging, "issues.json").writeText(issuesJson)
+        // Data files first, atomically (temp + rename), meta.json LAST: meta.json is the
+        // completion marker recovery checks, so a process killed mid-finish can never leave a
+        // staging tree that looks complete but has a half-written tree.json/issues.json.
+        writeTextAtomic(File(staging, "repo.json"), repoJson)
+        writeTextAtomic(File(staging, "tree.json"), treeJson)
+        writeTextAtomic(File(staging, "issues.json"), issuesJson)
+        readmeHtml?.let { writeTextAtomic(File(staging, "readme.html"), it) }
+        writeTextAtomic(File(staging, "meta.json"), json.encodeToString(finalMeta))
         publish(context, finalMeta)
     }
 
@@ -329,13 +335,11 @@ object RepoPacks {
         val dirs = root.listFiles()?.filter { it.isDirectory }.orEmpty()
         dirs.filter { it.name.endsWith(STAGING_SUFFIX) }.forEach { staging ->
             val target = File(root, staging.name.removeSuffix(STAGING_SUFFIX))
-            // "Complete" means everything the readers need, not just a meta file: finish() writes
-            // meta.json first and tree.json a step later, so a process killed in between left a
-            // staging directory that passed the old two-file test and was published as a pack whose
-            // code browser shows an empty tree forever.
-            val complete = File(staging, "meta.json").isFile &&
-                File(staging, "files").isDirectory &&
-                File(staging, "tree.json").isFile
+            // "Complete" means every JSON the readers need actually parses (see isCompletePack):
+            // existence alone let a half-written tree.json pass and publish a pack whose code
+            // browser shows an empty tree forever, with headSha already current so no later
+            // sync ever repaired it.
+            val complete = isCompletePack(staging)
             when {
                 !complete -> runCatching { staging.deleteRecursively() }
                 target.exists() -> runCatching { staging.deleteRecursively() }
@@ -357,9 +361,9 @@ object RepoPacks {
         val orphans = root.listFiles()?.filter {
             it.isDirectory && !it.name.endsWith(STAGING_SUFFIX) && !it.name.endsWith(BACKUP_SUFFIX)
         }.orEmpty().mapNotNull { dir ->
-            // Same completeness bar as the staging pass: a directory without tree.json is not a
-            // usable pack, and adopting it would put a permanently empty tree into the list.
-            if (!File(dir, "tree.json").isFile) return@mapNotNull null
+            // Same completeness bar as the staging pass: adopting a half-written directory
+            // would put a permanently empty tree into the list.
+            if (!isCompletePack(dir)) return@mapNotNull null
             runCatching {
                 json.decodeFromString(RepoPackMeta.serializer(), File(dir, "meta.json").readText())
             }.getOrNull()
@@ -369,6 +373,42 @@ object RepoPacks {
             }
         }
         if (orphans.isNotEmpty()) writeIndex(known + orphans, context)
+    }
+
+    /** Atomic text write: temp file in the same directory, then rename over the target. */
+    private fun writeTextAtomic(target: File, text: String) {
+        val tmp = File(target.parentFile, target.name + ".tmp")
+        tmp.writeText(text)
+        if (!tmp.renameTo(target)) {
+            target.delete()
+            tmp.renameTo(target)
+        }
+    }
+
+    /**
+     * Whether [dir] holds a fully written pack: the files tree exists and every JSON payload
+     * the readers decode (meta, repo, tree, and issues when present) actually parses. A
+     * process killed mid-finish leaves at least one of them truncated, which `isFile` checks
+     * cannot tell apart from complete.
+     */
+    private fun isCompletePack(dir: File): Boolean {
+        if (!File(dir, "files").isDirectory) return false
+        val metaOk = runCatching {
+            json.decodeFromString(RepoPackMeta.serializer(), File(dir, "meta.json").readText())
+        }.isSuccess
+        if (!metaOk) return false
+        val repoOk = runCatching {
+            json.decodeFromString(Repo.serializer(), File(dir, "repo.json").readText())
+        }.isSuccess
+        if (!repoOk) return false
+        val treeOk = runCatching {
+            json.decodeFromString(RepoPackTree.serializer(), File(dir, "tree.json").readText())
+        }.isSuccess
+        if (!treeOk) return false
+        val issuesFile = File(dir, "issues.json")
+        return !issuesFile.isFile || runCatching {
+            json.decodeFromString<List<Issue>>(issuesFile.readText())
+        }.isSuccess
     }
 
     private fun deleteFiles(context: Context, meta: RepoPackMeta) {

@@ -13,6 +13,7 @@ import io.github.busybin.gitrehub.core.net.hasMore
  * as an invalid parameter.
  */
 class CommitsViewModel : PagedViewModel<Commit>() {
+    override fun itemKey(item: Commit): Any? = item.sha.ifBlank { null }
 
     private var owner: String = ""
     private var repo: String = ""

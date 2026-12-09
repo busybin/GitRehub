@@ -75,11 +75,13 @@ fun RecoveryUnlockDialog(onUnlock: (String) -> Boolean, onSkip: () -> Unit) {
 fun RecoveryPassphraseDialog(
     hasPassphrase: Boolean,
     onSet: (String) -> String?,
-    onClear: () -> Unit,
+    /** False means the removal was refused; the dialog stays open and shows why. */
+    onClear: () -> Boolean,
     onDismiss: () -> Unit,
 ) {
     var passphrase by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    val removeBlocked = stringResource(R.string.m3_recovery_remove_blocked)
     val failure = error
     var confirmRemove by remember { mutableStateOf(false) }
 
@@ -91,8 +93,13 @@ fun RecoveryPassphraseDialog(
             destructive = true,
             onConfirm = {
                 confirmRemove = false
-                onClear()
-                onDismiss()
+                // A refused removal (no other cross-device wrapper left) must not look like
+                // success: keep the dialog open and put the reason under the field.
+                if (onClear()) {
+                    onDismiss()
+                } else {
+                    error = removeBlocked
+                }
             },
             onDismiss = { confirmRemove = false },
         )

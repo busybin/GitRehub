@@ -179,16 +179,18 @@ object GitHubApi {
     ).value
 
     /** `GET /gists/{id}/commits`: newest first, the sha in [GistRevision.version]. */
-    suspend fun gistRevisions(id: String): List<GistRevision> = GitHubClient.get(
-        "/gists/$id/commits",
-        ListSerializer(GistRevision.serializer()),
-        query = mapOf("per_page" to "100"),
-    ).value
+    suspend fun gistRevisions(id: String): List<GistRevision> =
+        getAllItems("/gists/$id/commits", GistRevision.serializer())
 
     /** `PUT/DELETE /gists/{id}/star`; the GET answers 204 when starred and 404 when not. */
-    suspend fun gistStarred(id: String): Boolean = runCatching {
+    suspend fun gistStarred(id: String): Boolean = try {
         GitHubClient.sendNoContent("GET", "/gists/$id/star")
-    }.isSuccess
+        true
+    } catch (e: ApiException) {
+        // Only a real 404 means "not starred"; rate limits and dead networks are errors the
+        // caller must see, not a silent "unstarred".
+        if (e.error.status == 404) false else throw e
+    }
 
     suspend fun setGistStarred(id: String, starred: Boolean) =
         GitHubClient.sendNoContent(if (starred) "PUT" else "DELETE", "/gists/$id/star")
@@ -571,21 +573,14 @@ object GitHubApi {
     )
 
     suspend fun pullRequestReviews(owner: String, repo: String, number: Int): List<Review> =
-        GitHubClient.get(
-            "/repos/$owner/$repo/pulls/$number/reviews",
-            ListSerializer(Review.serializer()),
-            query = mapOf("per_page" to "100"),
-        ).value
+        getAllItems("/repos/$owner/$repo/pulls/$number/reviews", Review.serializer())
 
     suspend fun pullRequestReviewComments(
         owner: String,
         repo: String,
         number: Int,
-    ): List<ReviewComment> = GitHubClient.get(
-        "/repos/$owner/$repo/pulls/$number/comments",
-        ListSerializer(ReviewComment.serializer()),
-        query = mapOf("per_page" to "100"),
-    ).value
+    ): List<ReviewComment> =
+        getAllItems("/repos/$owner/$repo/pulls/$number/comments", ReviewComment.serializer())
 
     // ------------------------------------------------- pull request review completion
 
@@ -776,11 +771,10 @@ object GitHubApi {
 
     /** Check runs of a commit (`/commits/{ref}/check-runs` wraps its array in an object). */
     suspend fun checkRuns(owner: String, repo: String, ref: String): List<CheckRun> =
-        GitHubClient.get(
+        getAllEnvelopeItems(
             "/repos/$owner/$repo/commits/$ref/check-runs",
             CheckRuns.serializer(),
-            query = mapOf("per_page" to "100"),
-        ).value.checkRuns
+        ) { it.checkRuns }
 
     // ------------------------------------------------------- issues: write paths
 
@@ -979,28 +973,21 @@ object GitHubApi {
 
     /** Labels / assignable users / open milestones of a repository, for the pickers. */
     suspend fun repoLabels(owner: String, repo: String): List<Label> =
-        GitHubClient.get(
-            "/repos/$owner/$repo/labels",
-            ListSerializer(Label.serializer()),
-            query = mapOf("per_page" to "100"),
-        ).value
+        getAllItems("/repos/$owner/$repo/labels", Label.serializer())
 
-    suspend fun assignableUsers(owner: String, repo: String): List<User> = GitHubClient.get(
-        "/repos/$owner/$repo/assignees",
-        ListSerializer(User.serializer()),
-        query = mapOf("per_page" to "100"),
-    ).value
+    suspend fun assignableUsers(owner: String, repo: String): List<User> =
+        getAllItems("/repos/$owner/$repo/assignees", User.serializer())
 
     suspend fun repoMilestones(owner: String, repo: String): List<Milestone> =
         repoMilestones(owner, repo, state = "open")
 
     /** Management screens list closed milestones too. */
     suspend fun repoMilestones(owner: String, repo: String, state: String): List<Milestone> =
-        GitHubClient.get(
+        getAllItems(
             "/repos/$owner/$repo/milestones",
-            ListSerializer(Milestone.serializer()),
-            query = mapOf("state" to state, "per_page" to "100"),
-        ).value
+            Milestone.serializer(),
+            query = mapOf("state" to state),
+        )
 
     // ------------------------------------------------- repository labels / milestones (write)
 
@@ -1021,13 +1008,13 @@ object GitHubApi {
         description: String?,
     ): Label = GitHubClient.send(
         "PATCH",
-        "/repos/$owner/$repo/labels/${encodePath(currentName)}",
+        "/repos/$owner/$repo/labels/${encodeSegment(currentName)}",
         WriteBodies.label(name, color, description),
         Label.serializer(),
     ).value
 
     suspend fun deleteLabel(owner: String, repo: String, name: String) =
-        GitHubClient.sendNoContent("DELETE", "/repos/$owner/$repo/labels/${encodePath(name)}")
+        GitHubClient.sendNoContent("DELETE", "/repos/$owner/$repo/labels/${encodeSegment(name)}")
 
     suspend fun createMilestone(
         owner: String,
@@ -1255,15 +1242,24 @@ object GitHubApi {
     private data class GitBlob(val content: String = "", val encoding: String = "")
 
     /** `GET /git/blobs/{sha}`: the pack sync reads file bodies by blob sha. */
-    suspend fun blobText(owner: String, repo: String, sha: String): String {
+    suspend fun blobText(owner: String, repo: String, sha: String): String =
+        blobBytes(owner, repo, sha).decodeToString(Charsets.UTF_8)
+
+    /**
+     * Raw blob bytes. The pack sync stores these verbatim: routing a non-UTF-8 text blob
+     * (Latin-1/Windows-1252) through a lossy UTF-8 String decode corrupted every byte ≥ 0x80
+     * and inflated sizes up to ~3×, and the pack then propagated the corruption forever
+     * because tree.json records the original blob sha.
+     */
+    suspend fun blobBytes(owner: String, repo: String, sha: String): ByteArray {
         val blob = GitHubClient.get(
             "/repos/$owner/$repo/git/blobs/$sha",
             GitBlob.serializer(),
         ).value
-        if (blob.encoding != "base64") return blob.content
+        if (blob.encoding != "base64") return blob.content.toByteArray(Charsets.UTF_8)
         return runCatching {
-            String(android.util.Base64.decode(blob.content.replace("\n", ""), android.util.Base64.DEFAULT))
-        }.getOrDefault("")
+            android.util.Base64.decode(blob.content.replace("\n", ""), android.util.Base64.DEFAULT)
+        }.getOrDefault(ByteArray(0))
     }
 
     /** Raw file text, fetched from the entry's own URL (works for private repositories too). */
@@ -1322,7 +1318,7 @@ object GitHubApi {
     /** Head commit of a branch, needed to branch off it. */
     suspend fun branchHeadSha(owner: String, repo: String, branch: String): String =
         GitHubClient.get(
-            "/repos/$owner/$repo/git/ref/heads/$branch",
+            "/repos/$owner/$repo/git/ref/heads/${encodePath(branch)}",
             GitRefEnvelope.serializer(),
         ).value.objectSha
 
@@ -1406,11 +1402,11 @@ object GitHubApi {
      * without Dependabot read) gets a 403; callers show "not available" instead of failing the page.
      */
     suspend fun dependabotAlerts(owner: String, repo: String): List<DependabotAlert> =
-        GitHubClient.get(
+        getAllItems(
             "/repos/$owner/$repo/dependabot/alerts",
-            ListSerializer(DependabotAlert.serializer()),
-            query = mapOf("state" to "open", "per_page" to "100"),
-        ).value
+            DependabotAlert.serializer(),
+            query = mapOf("state" to "open"),
+        )
 
     /** Open issues untouched for [days] days, oldest first — the "stale backlog" list. */
     suspend fun staleIssues(owner: String, repo: String, days: Int): List<Issue> {
@@ -1428,13 +1424,74 @@ object GitHubApi {
         .filter { it.isNotEmpty() }
         .joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
 
+    /**
+     * Percent-encodes a whole name as ONE path segment (labels): slashes and dots are data,
+     * not structure. Dots become `%2E` so a label literally named `..` is not normalised away
+     * into the parent path before the request leaves the device.
+     */
+    private fun encodeSegment(name: String): String =
+        java.net.URLEncoder.encode(name, "UTF-8")
+            .replace("+", "%20")
+            .replace(".", "%2E")
+
+    /** Hard cap for [getAllItems] walks: 10 pages × 100 rows is far beyond any picker list. */
+    private const val MAX_ALL_PAGES = 10
+
+    /**
+     * Fetches a `per_page=100` list to completion instead of silently keeping the first page:
+     * labels, reviews and check runs used to look complete at exactly 100 rows. Stops on a
+     * short page (or the [MAX_ALL_PAGES] cap).
+     */
+    private suspend fun <T> getAllItems(
+        path: String,
+        itemSerializer: KSerializer<T>,
+        query: Map<String, String> = emptyMap(),
+    ): List<T> {
+        val out = mutableListOf<T>()
+        var page = 1
+        while (page <= MAX_ALL_PAGES) {
+            val items = GitHubClient.get(
+                path,
+                ListSerializer(itemSerializer),
+                query = query + mapOf("page" to "$page", "per_page" to "100"),
+            ).value
+            out += items
+            if (items.size < 100) break
+            page++
+        }
+        return out
+    }
+
+    /** [getAllItems] for answers wrapped in an envelope object (`total_count` + list). */
+    private suspend fun <E, T> getAllEnvelopeItems(
+        path: String,
+        serializer: KSerializer<E>,
+        extract: (E) -> List<T>,
+    ): List<T> {
+        val out = mutableListOf<T>()
+        var page = 1
+        while (page <= MAX_ALL_PAGES) {
+            val items = extract(
+                GitHubClient.get(
+                    path,
+                    serializer,
+                    query = mapOf("page" to "$page", "per_page" to "100"),
+                ).value
+            )
+            out += items
+            if (items.size < 100) break
+            page++
+        }
+        return out
+    }
+
     // ---------------------------------------------------------------- actions / discussions
 
-    suspend fun workflows(owner: String, repo: String): List<Workflow> = GitHubClient.get(
-        "/repos/$owner/$repo/actions/workflows",
-        Workflows.serializer(),
-        query = mapOf("per_page" to "100"),
-    ).value.workflows
+    suspend fun workflows(owner: String, repo: String): List<Workflow> =
+        getAllEnvelopeItems(
+            "/repos/$owner/$repo/actions/workflows",
+            Workflows.serializer(),
+        ) { it.workflows }
 
     /**
      * Runs of a repository, or of one workflow. `/actions/runs` ignores a `workflow_id` query, so
@@ -1462,11 +1519,10 @@ object GitHubApi {
     }
 
     suspend fun runJobs(owner: String, repo: String, runId: Long): List<WorkflowJob> =
-        GitHubClient.get(
+        getAllEnvelopeItems(
             "/repos/$owner/$repo/actions/runs/$runId/jobs",
             WorkflowJobs.serializer(),
-            query = mapOf("per_page" to "100"),
-        ).value.jobs
+        ) { it.jobs }
 
     /** Re-runs every job of a completed run. */
     suspend fun rerunRun(owner: String, repo: String, runId: Long) =
@@ -1573,7 +1629,7 @@ object GitHubApi {
             ?.jsonObject?.get("fullDatabaseId")?.asStringOrNull()?.toLongOrNull()
         val nodeIds = discussion["comments"]?.jsonObject?.get("nodes")?.jsonArray.orEmpty()
             .mapNotNull { node ->
-                val obj = node.jsonObject
+                val obj = node as? JsonObject ?: return@mapNotNull null
                 val databaseId = obj["fullDatabaseId"]?.asStringOrNull()?.toLongOrNull()
                 val nodeId = obj["id"]?.asStringOrNull()
                 if (databaseId != null && nodeId != null) databaseId to nodeId else null
@@ -1651,7 +1707,7 @@ object GitHubApi {
         val categories = repository["discussionCategories"]?.jsonObject
             ?.get("nodes")?.jsonArray.orEmpty()
             .mapNotNull { node ->
-                val obj = node.jsonObject
+                val obj = node as? JsonObject ?: return@mapNotNull null
                 val id = obj["id"]?.asStringOrNull() ?: return@mapNotNull null
                 val name = obj["name"]?.asStringOrNull() ?: return@mapNotNull null
                 DiscussionCategoryRef(id, name)

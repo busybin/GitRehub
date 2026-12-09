@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
  * workbench (create / edit / delete, asset removal).
  */
 class ReleasesViewModel : PagedViewModel<Release>() {
+    override fun itemKey(item: Release): Any? = item.id.takeIf { it != 0L } ?: item.tagName
 
     private var owner: String = ""
     private var repo: String = ""

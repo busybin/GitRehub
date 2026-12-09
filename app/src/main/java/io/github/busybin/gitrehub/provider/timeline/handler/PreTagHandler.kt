@@ -112,10 +112,31 @@ class PreTagHandler(
         node.getAttributeByName("class")?.let { CLASS.find(it) }?.groupValues?.get(1)
             ?.let(Syntax::normalizeLanguage)
 
+    /**
+     * Single-pass entity decode. Sequential whole-string replaces double-decoded `&amp;lt;`
+     * (a code sample ABOUT entities) all the way to `<`, corrupting both display and copy.
+     */
     private fun unescape(text: String): String {
-        var value = text
-        HTML_ESCAPES.forEach { (escaped, plain) -> value = value.replace(escaped, plain) }
-        return value.replace('\u00A0', '\u00A0')
+        if (!text.contains('&')) return text
+        val out = StringBuilder(text.length)
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (c == '&') {
+                val semi = text.indexOf(';', i + 1)
+                if (semi > i + 1 && semi - i <= 10) {
+                    val plain = HTML_ESCAPES[text.substring(i, semi + 1)]
+                    if (plain != null) {
+                        out.append(plain)
+                        i = semi + 1
+                        continue
+                    }
+                }
+            }
+            out.append(c)
+            i++
+        }
+        return out.toString()
     }
 
     private companion object {

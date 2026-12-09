@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -61,9 +62,16 @@ object Downloader {
     private fun targetFile(context: Context, name: String): File =
         File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), name)
 
-    /** Strip path separators from a file name (path traversal) and fall back to a default. */
-    fun safeName(fileName: String): String =
-        fileName.substringAfterLast('/').substringAfterLast('\\').ifBlank { "download" }
+    /**
+     * Make a file name safe against path traversal: separators become `-` rather than
+     * truncating at the last one, so a branch named `release/1.0` keeps its identity
+     * (`repo-release-1.0.zip`) instead of colliding as just `1.0.zip`.
+     */
+    fun safeName(fileName: String): String {
+        val cleaned = fileName.replace('/', '-').replace('\\', '-').trim()
+        return cleaned.ifBlank { "download" }
+            .takeIf { it != "." && it != ".." } ?: "download"
+    }
 
     /** Android 9 and below need legacy storage permission to write public Downloads; 10+ is written by the system. */
     fun needsStoragePermission(context: Context): Boolean =
@@ -154,13 +162,13 @@ object Downloader {
             .setMimeType(mime)
             .setAllowedOverMetered(true)
             .setAllowedOverRoaming(true)
-            // The in-progress entry is always ours; the completed one is posted by
-            // DownloadCompleteReceiver, which only works while this app may post notifications. When it
-            // may not, keep DownloadManager's own completed entry instead of dropping it on finish.
-            .setNotificationVisibility(
-                if (DownloadNotifications.canNotify(context)) DownloadManager.Request.VISIBILITY_VISIBLE
-                else DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
-            )
+            // Constant visibility, decided here once: the completed entry is posted by
+            // DownloadCompleteReceiver. Snapshotting canNotify() at enqueue time broke both
+            // ways — permission granted mid-download left the system's completed entry AND
+            // ours (duplicate), revoked mid-download left neither (both are OS-blocked, but
+            // at least the choice no longer depends on a stale snapshot). VISIBILITY_VISIBLE's
+            // own completion entry is auto-dismissed by the system, so exactly ours survives.
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
             .addRequestHeader("User-Agent", "GitRehub")
         // Only our own API URLs need the token (private repositories answer the public CDN URLs
         // with 404). Never attach it to a caller-supplied browser/CDN URL: DownloadManager resends
@@ -222,22 +230,27 @@ private data class PendingDownload(val url: String, val fileName: String, val co
 fun rememberDownloader(): (String, String) -> Unit {
     val context = LocalContext.current
     var pending by remember { mutableStateOf<PendingDownload?>(null) }
-    // The download to resume once the permission dialog returns.
-    var awaitingPermission by remember { mutableStateOf<PendingDownload?>(null) }
+    // The download to resume once the permission dialog returns, encoded as saveable text
+    // (url + file name): plain remember lost it when the process died under the system dialog,
+    // and granting the permission then silently did nothing at all.
+    var awaitingPermission by rememberSaveable { mutableStateOf<String?>(null) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        val p = awaitingPermission
+        val encoded = awaitingPermission
         awaitingPermission = null
+        val parts = encoded?.split('\u0000', limit = 2)
         when {
-            granted && p != null -> Downloader.perform(context, p.url, p.fileName)
-            !granted -> Toast.makeText(context, R.string.m3_download_need_permission, Toast.LENGTH_LONG).show()
+            granted && parts != null && parts.size == 2 ->
+                Downloader.perform(context, parts[0], parts[1])
+            // Denied, or the pending download itself was lost: say so instead of silence.
+            else -> Toast.makeText(context, R.string.m3_download_need_permission, Toast.LENGTH_LONG).show()
         }
     }
 
     fun start(request: PendingDownload) {
         if (Downloader.needsStoragePermission(context)) {
-            awaitingPermission = request
+            awaitingPermission = request.url + '\u0000' + request.fileName
             permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         } else {
             Downloader.perform(context, request.url, request.fileName)
@@ -254,11 +267,13 @@ fun rememberDownloader(): (String, String) -> Unit {
             },
             onOverwrite = {
                 pending = null
-                // If the old file cannot be deleted, say so: DownloadManager would save `foo-1.zip` instead.
+                // If the old file cannot be deleted, stop: DownloadManager would otherwise save
+                // `foo-1.zip` and silently break the "overwrite" the user just chose.
                 if (!Downloader.deleteExisting(context, request.fileName)) {
                     Toast.makeText(context, R.string.m3_download_overwrite_failed, Toast.LENGTH_LONG).show()
+                } else {
+                    start(request)
                 }
-                start(request)
             },
             onDismiss = { pending = null },
         )

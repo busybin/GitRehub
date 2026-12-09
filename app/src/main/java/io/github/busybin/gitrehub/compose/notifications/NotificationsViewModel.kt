@@ -25,6 +25,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 class NotificationsViewModel : PagedViewModel<Notification>() {
+    override fun itemKey(item: Notification): Any? = item.id.ifBlank { null }
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()

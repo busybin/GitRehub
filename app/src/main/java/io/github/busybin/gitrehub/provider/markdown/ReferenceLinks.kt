@@ -42,6 +42,50 @@ object ReferenceLinks {
     }
 
     private fun replaceRefs(text: String, repo: String?): String {
+        // Only plain-text segments are rewritten. Markdown link destinations (`](...)`) and
+        // HTML tags (`<a href="#123">`) are copied verbatim: the old whole-line regex rewrote
+        // inside them too, leaking literal `[#123](…)` into href attributes and mangling
+        // targets like `[guide](other/repo#7)`.
+        val out = StringBuilder(text.length + 16)
+        var cursor = 0
+        var i = 0
+        fun flushPlain(until: Int) {
+            if (until > cursor) out.append(rewritePlain(text.substring(cursor, until), repo))
+        }
+        while (i < text.length) {
+            val c = text[i]
+            val next = text.getOrNull(i + 1)
+            when {
+                c == '<' && next != null && (next.isLetter() || next == '/' || next == '!' || next == '?') -> {
+                    val close = text.indexOf('>', i + 1)
+                    if (close < 0) {
+                        i++
+                        continue
+                    }
+                    flushPlain(i)
+                    out.append(text, i, close + 1)
+                    i = close + 1
+                    cursor = i
+                }
+                c == ']' && next == '(' -> {
+                    val close = text.indexOf(')', i + 2)
+                    if (close < 0) {
+                        i++
+                        continue
+                    }
+                    flushPlain(i)
+                    out.append(text, i, close + 1)
+                    i = close + 1
+                    cursor = i
+                }
+                else -> i++
+            }
+        }
+        flushPlain(text.length)
+        return out.toString()
+    }
+
+    private fun rewritePlain(text: String, repo: String?): String {
         var result = CROSS.replace(text) { match ->
             val slug = match.groupValues[1]
             val number = match.groupValues[2]

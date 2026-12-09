@@ -29,6 +29,7 @@ import kotlinx.coroutines.withContext
  * so a repository with hundreds of runs still opens instantly.
  */
 class ActionsViewModel : PagedViewModel<WorkflowRun>() {
+    override fun itemKey(item: WorkflowRun): Any? = item.id.takeIf { it != 0L }
 
     private var owner: String = ""
     private var repo: String = ""

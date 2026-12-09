@@ -98,13 +98,22 @@ internal class ImageSlotDrawable(
         canvas.drawText(text, 0, text.length, w / 2f, baseline, labelPaint)
     }
 
-    /** Truncates with an ellipsis so a long `alt` never overflows the pill. */
+    /**
+     * Truncates with an ellipsis so a long `alt` never overflows the pill. Binary search: the
+     * old walk decremented one char at a time re-measuring the whole prefix each step, which
+     * is O(n²) per draw — a 60000-char alt made every frame jank into an ANR.
+     */
     private fun fitLabel(maxWidth: Float): CharSequence {
+        if (label.isEmpty() || maxWidth <= 0f) return ""
         if (labelPaint.measureText(label, 0, label.length) <= maxWidth) return label
-        var end = label.length
-        while (end > 1 && labelPaint.measureText(label, 0, end) > maxWidth) end--
-        if (end <= 1) return ""
-        return label.subSequence(0, end - 1).toString() + "…"
+        var lo = 1
+        var hi = label.length
+        while (lo < hi) {
+            val mid = (lo + hi + 1) / 2
+            if (labelPaint.measureText(label, 0, mid) <= maxWidth) lo = mid else hi = mid - 1
+        }
+        if (lo <= 1) return ""
+        return label.subSequence(0, lo - 1).toString() + "…"
     }
 
     /** Hand-drawn "image" glyph: frame + hill + sun. */

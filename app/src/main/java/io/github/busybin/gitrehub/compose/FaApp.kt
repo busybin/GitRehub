@@ -248,9 +248,14 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
         // A link handed in from outside (DeepLinkActivity → MainComposeActivity) opens its own
         // screen. The key includes loggedIn: a link arriving before sign-in must be consumed once
         // the token is there, otherwise it sits in routeRequest forever and the user lands on FEED.
+        var routeConsumed by remember { mutableStateOf(false) }
         LaunchedEffect(routeRequest?.value, loggedIn) {
             val route = routeRequest?.value ?: return@LaunchedEffect
             if (!loggedIn) return@LaunchedEffect
+            // Mark before clearing: the FEED effect below also fires on the login flip and
+            // would otherwise stack FEED on top of this route (it sees routeRequest already
+            // cleared and concludes no route was pending).
+            routeConsumed = true
             routeRequest.value = null
             // A route built from an external URL may not match any destination (encoded segments,
             // a shape we do not handle). Throwing here crashed the app on a link someone else
@@ -292,7 +297,8 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
             onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         }
         LaunchedEffect(loggedIn, current) {
-            if (loggedIn && current == Routes.LOGIN && routeRequest?.value == null) {
+            if (!loggedIn) routeConsumed = false
+            if (loggedIn && current == Routes.LOGIN && routeRequest?.value == null && !routeConsumed) {
                 nav.navigate(Routes.FEED) { popUpTo(Routes.LOGIN) { inclusive = true } }
             }
         }
@@ -383,7 +389,7 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
                     // unlock() repopulates the account file and the token mirror, but `loggedIn`
                     // here is a remember() that only follows accountRevision / ON_RESUME.
                     // Restart so the whole tree is composed against the recovered account.
-                    if (unlocked) restartModernUi(context)
+                    if (unlocked) restartModernUi(context, routeRequest?.value)
                     unlocked
                 },
                 onSkip = { TokenStore.skipUnlock() },
@@ -742,8 +748,12 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
                         composable(Routes.LOGIN) {
                             LoginScreen(
                                 onLoggedIn = {
-                                    nav.navigate(Routes.FEED) {
-                                        popUpTo(Routes.LOGIN) { inclusive = true }
+                                    // A pending external route owns the landing screen; the
+                                    // route effect navigates to it, FEED must not stack over it.
+                                    if (routeRequest?.value == null && !routeConsumed) {
+                                        nav.navigate(Routes.FEED) {
+                                            popUpTo(Routes.LOGIN) { inclusive = true }
+                                        }
                                     }
                                 },
                                 onOpenDeviceLogin = deviceLoginRoute(nav, Routes.DEVICE_LOGIN),
@@ -753,7 +763,7 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
                             LoginScreen(
                                 mode = LoginMode.ADD_ACCOUNT,
                                 // The new account becomes current: drop the old ViewModels
-                                onLoggedIn = { restartModernUi(context) },
+                                onLoggedIn = { restartModernUi(context, routeRequest?.value) },
                                 onOpenDeviceLogin = deviceLoginRoute(nav, Routes.DEVICE_LOGIN_ADD),
                             )
                         }
@@ -769,13 +779,13 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
                         composable(Routes.DEVICE_LOGIN_ADD) {
                             DeviceLoginScreen(
                                 mode = LoginMode.ADD_ACCOUNT,
-                                onLoggedIn = { restartModernUi(context) },
+                                onLoggedIn = { restartModernUi(context, routeRequest?.value) },
                             )
                         }
                         composable(Routes.ACCOUNTS) {
                             AccountsScreen(
                                 onAddAccount = { nav.navigate(Routes.ADD_ACCOUNT) },
-                                onSwitched = { restartModernUi(context) },
+                                onSwitched = { restartModernUi(context, routeRequest?.value) },
                             )
                         }
                         composable(Routes.FEED) {
@@ -893,7 +903,7 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
                             ),
                         ) { entry ->
                             val editId = entry.arguments?.getString("id").orEmpty().ifBlank { null }
-                            val initial = remember { PendingText.gistContent.also { PendingText.gistContent = null } }
+                            val initial = rememberSaveable { PendingText.gistContent.also { PendingText.gistContent = null } }
                             GistEditorScreen(
                                 id = editId,
                                 initialContent = initial,
@@ -901,8 +911,11 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
                             )
                         }
                         composable(Routes.SHARE) {
-                            val shared = remember { PendingText.shared.also { PendingText.shared = null } }
-                                .orEmpty()
+                            // Saveable, not plain remember: rotating on this screen used to
+                            // re-read the (already consumed) PendingText and show an empty page.
+                            var shared by rememberSaveable {
+                                mutableStateOf(PendingText.shared.also { PendingText.shared = null } ?: "")
+                            }
                             ShareScreen(
                                 text = shared,
                                 onNewIssue = { owner, repo ->

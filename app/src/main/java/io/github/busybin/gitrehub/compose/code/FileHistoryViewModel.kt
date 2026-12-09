@@ -13,6 +13,7 @@ import io.github.busybin.gitrehub.core.net.hasMore
  * and why", which is what a reader actually asks after finding a line.
  */
 class FileHistoryViewModel : PagedViewModel<Commit>() {
+    override fun itemKey(item: Commit): Any? = item.sha.ifBlank { null }
 
     private var owner: String = ""
     private var repo: String = ""

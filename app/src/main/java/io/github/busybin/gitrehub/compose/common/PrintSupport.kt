@@ -2,9 +2,12 @@ package io.github.busybin.gitrehub.compose.common
 
 import android.content.Context
 import android.print.PrintManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import io.github.busybin.gitrehub.provider.markdown.MarkDownProvider
+import java.io.ByteArrayInputStream
 
 /**
  * "Print" / "Save as PDF" for a markdown body: commonmark turns it into HTML, a headless WebView
@@ -35,6 +38,21 @@ object PrintSupport {
 
         val web = WebView(context).apply {
             webViewClient = object : WebViewClient() {
+                /**
+                 * Printing untrusted markdown must not fetch attacker subresources: tapping
+                 * Print would fire tracking requests (IP/UA/time leak) and the print/PDF
+                 * output could differ from the on-screen render (a second, later fetch).
+                 * Every subresource is answered empty; the document itself comes from
+                 * loadDataWithBaseURL and is never intercepted.
+                 */
+                override fun shouldInterceptRequest(
+                    view: WebView,
+                    request: WebResourceRequest,
+                ): WebResourceResponse? {
+                    if (request.isForMainFrame) return null
+                    return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                }
+
                 override fun onPageFinished(view: WebView, url: String?) {
                     val manager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager
                     if (manager != null) {

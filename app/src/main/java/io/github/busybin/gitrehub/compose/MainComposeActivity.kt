@@ -32,15 +32,24 @@ class MainComposeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        routeRequest.value = intent?.getStringExtra(SchemeParser.EXTRA_NAVIGATE)
+        routeRequest.value = trustedRoute(intent)
         setContent { FaApp(routeRequest) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        routeRequest.value = intent.getStringExtra(SchemeParser.EXTRA_NAVIGATE)
+        routeRequest.value = trustedRoute(intent)
     }
+
+    /**
+     * The NAVIGATE extra is settable by any installed app that targets this exported activity,
+     * so only allow-listed content routes are honoured (see [Routes.isExternalRoute]); anything
+     * else is dropped here instead of being navigated to.
+     */
+    private fun trustedRoute(intent: Intent?): String? =
+        intent?.getStringExtra(SchemeParser.EXTRA_NAVIGATE)
+            ?.takeIf { Routes.isExternalRoute(it) }
 
     /**
      * Coming back from the lock screen is exactly when the "offline" banner used to get stuck: the

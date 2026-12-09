@@ -109,6 +109,7 @@ object IssueCreateGate {
  * Do not reuse the PagedViewModel page number as the upstream page, or pages get fetched twice.
  */
 class IssuesViewModel : PagedViewModel<Issue>() {
+    override fun itemKey(item: Issue): Any? = item.id.takeIf { it != 0L }
 
     private var owner: String = ""
     private var repo: String = ""

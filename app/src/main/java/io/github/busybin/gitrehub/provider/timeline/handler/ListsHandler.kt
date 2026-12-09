@@ -10,10 +10,20 @@ import org.htmlcleaner.TagNode
 class ListsHandler(private val checked: Drawable?, private val unchecked: Drawable?) :
     TagNodeHandler() {
 
+    /**
+     * Next number per `<ol>` node, seeded from its `start` attribute. Counting by rescanning
+     * siblings for every item was O(n²) on long lists (and ignored `start`, renumbering
+     * `3. a` from 1). One handler instance serves one render, so this map is render-scoped.
+     */
+    private val counters = HashMap<TagNode, Int>()
+
     override fun beforeChildren(node: TagNode, builder: SpannableStringBuilder) {
         val parent = node.parent?.name
         if (parent == "ol") {
-            builder.append("${indexOf(node)}. ")
+            val ol = node.parent
+            val next = counters[ol] ?: ol?.getAttributeByName("start")?.toIntOrNull() ?: 1
+            counters[ol] = next + 1
+            builder.append("$next. ")
         } else if (parent == "ul") {
             val task = node.childTags?.firstOrNull { it.name == "input" }
             when {
@@ -29,15 +39,5 @@ class ListsHandler(private val checked: Drawable?, private val unchecked: Drawab
 
     override fun handleTagNode(node: TagNode, builder: SpannableStringBuilder, start: Int, end: Int) {
         appendNewLine(builder)
-    }
-
-    private fun indexOf(node: TagNode): Int {
-        val siblings = node.parent?.children ?: return 1
-        var index = 1
-        for (sibling in siblings) {
-            if (sibling === node) return index
-            if (sibling is TagNode && sibling.name == "li") index++
-        }
-        return 1
     }
 }

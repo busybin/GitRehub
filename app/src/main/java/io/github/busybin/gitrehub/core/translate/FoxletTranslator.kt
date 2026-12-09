@@ -62,6 +62,15 @@ class FoxletTranslator(private val context: Context) : Translator {
             "No on-device model covers this language.",
             TranslationException.Kind.UNSUPPORTED,
         )
+        // The shipped models pair FROM English only. Feeding them Chinese/Japanese/Korean
+        // text yields garbage that the pipeline would then cache permanently under the
+        // text hash, so refuse CJK-dominant blocks up front instead.
+        if (blocks.any { LanguageGuard.isCjkDominant(it) }) {
+            throw TranslationException(
+                "On-device translation expects English source text. Switch to the remote engine for this README.",
+                TranslationException.Kind.UNSUPPORTED,
+            )
+        }
         return withContext(Dispatchers.Default) {
             val engine = engine()
             val model = prepare(engine, pair)

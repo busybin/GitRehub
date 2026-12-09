@@ -26,6 +26,13 @@ Contributions are welcome — bug reports, translations and pull requests.
 `values/strings.xml` and keep the `%s`/`%d` placeholders intact. Do not translate GitHub terms
 (Issue, Pull Request, Commit, Fork, Release…).
 
+## Releases
+
+Maintainer only. Release notes follow [`docs/release-notes-template.md`](../docs/release-notes-template.md):
+fixed `New`/`Fixed`/`Changed`/`Install`/`Checksum` sections, integer version in
+the title, and the uploaded asset's SHA-256 in the body. Do not improvise a new
+structure per release.
+
 ## Accounts and credentials
 
 Do not commit credentials. OAuth settings are read from environment variables on the build machine

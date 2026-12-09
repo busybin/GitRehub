@@ -20,11 +20,16 @@ internal object ImageBox {
      * An SVG decoded at exactly its own CSS size: use it, clamped to the view. Only a badge wider
      * than the screen still needs shrinking.
      */
+    /** Absolute height ceiling, mirroring DrawableGetter: declared heights are untrusted. */
+    private fun maxHeight(maxWidth: Int): Int =
+        (maxWidth.toLong() * 4).coerceAtMost(Int.MAX_VALUE.toLong()).toInt().coerceAtLeast(1)
+
     fun svgSized(intrinsicWidth: Int, intrinsicHeight: Int, maxWidth: Int): Pair<Int, Int> {
         val w = intrinsicWidth.coerceAtLeast(1)
         val h = intrinsicHeight.coerceAtLeast(1)
-        if (w <= maxWidth) return w to h
-        return maxWidth to (h.toFloat() * maxWidth / w).roundToInt().coerceAtLeast(1)
+        val cap = maxHeight(maxWidth)
+        if (w <= maxWidth) return w to h.coerceAtMost(cap)
+        return maxWidth to (h.toFloat() * maxWidth / w).roundToInt().coerceIn(1, cap)
     }
 
     /**
@@ -52,8 +57,9 @@ internal object ImageBox {
         val w = intrinsicWidth.coerceAtLeast(1)
         val h = intrinsicHeight.coerceAtLeast(1)
         val target = (maxWidth / RASTER_INSET).roundToInt().coerceAtLeast(1)
-        if (w <= target) return w to h
-        return target to (h.toFloat() * target / w).roundToInt().coerceAtLeast(1)
+        val cap = maxHeight(maxWidth)
+        if (w <= target) return w to h.coerceAtMost(cap)
+        return target to (h.toFloat() * target / w).roundToInt().coerceIn(1, cap)
     }
 
     /**
@@ -111,6 +117,14 @@ internal object ImageBox {
         if (scale < 1f) {
             width = (width * scale).roundToInt().coerceAtLeast(1)
             height = (height * scale).roundToInt().coerceAtLeast(1)
+        }
+        // Final safety net: a declared width over an extreme intrinsic ratio (or a declared
+        // height) must never reserve an astronomical box for the layout.
+        val capH = maxHeight(maxWidth)
+        if (height > capH) {
+            val shrink = capH.toFloat() / height
+            width = (width * shrink).roundToInt().coerceAtLeast(1)
+            height = capH
         }
         return width to height
     }

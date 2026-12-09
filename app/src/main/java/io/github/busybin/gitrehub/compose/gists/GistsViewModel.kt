@@ -13,6 +13,7 @@ import io.github.busybin.gitrehub.core.net.hasMore
  * already carries each file's text, so opening one needs no second request.
  */
 class GistsViewModel : PagedViewModel<Gist>() {
+    override fun itemKey(item: Gist): Any? = item.id.ifBlank { null }
 
     private var login: String? = null
     private var started = false

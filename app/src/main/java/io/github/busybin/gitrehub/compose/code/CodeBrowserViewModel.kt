@@ -120,9 +120,32 @@ class CodeBrowserViewModel : ViewModel() {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
                     coroutineScope {
-                        val entries = async { RepoContent.list(owner, repo, newPath, ref) }
-                        val lastCommit = async { RepoStats.lastCommit(owner, repo, newPath, ref) }
-                        CodeListing(ref, newPath, entries.await(), lastCommit.await())
+                        // Deep links split blob/tree URLs at the first segment, so a slash
+                        // branch (feature/x) arrives as ref=feature + path=x/…. On a 404 shift
+                        // path segments back into the ref until the listing resolves (bounded),
+                        // then adopt the corrected ref/path for later navigation.
+                        var attemptRef = ref
+                        var attemptPath = newPath
+                        var entries: List<CodeEntry>? = null
+                        var shifts = 0
+                        while (entries == null) {
+                            try {
+                                entries = RepoContent.list(owner, repo, attemptPath, attemptRef)
+                            } catch (e: io.github.busybin.gitrehub.core.net.ApiException) {
+                                val canShift = e.error.status == 404 &&
+                                    !attemptRef.isNullOrBlank() && attemptPath.contains('/') && shifts < 6
+                                if (!canShift) throw e
+                                attemptRef = attemptRef + "/" + attemptPath.substringBefore('/')
+                                attemptPath = attemptPath.substringAfter('/')
+                                shifts++
+                            }
+                        }
+                        if (attemptRef != ref && generation == this@CodeBrowserViewModel.generation) {
+                            this@CodeBrowserViewModel.ref = attemptRef
+                            path = attemptPath
+                        }
+                        val lastCommit = async { RepoStats.lastCommit(owner, repo, attemptPath, attemptRef) }
+                        CodeListing(attemptRef, attemptPath, entries, lastCommit.await())
                     }
                 }
             }

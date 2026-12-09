@@ -637,7 +637,7 @@ object RepoPackSyncer {
             requireSameAccount(account)
             // A half-deleted old pack must degrade to a full download, not fail the whole sync.
             val data = RepoPacks.bytes(context, previous, file.path) ?: return null
-            RepoPacks.writeBytes(context, meta, file.path, data)
+            if (!RepoPacks.writeBytes(context, meta, file.path, data)) return null
             bytes.addAndGet(data.size.toLong())
             report(task, Phase.CODE, done.incrementAndGet(), planned.size, bytes.get())
         }
@@ -716,10 +716,14 @@ object RepoPackSyncer {
                 permits.withPermit {
                     currentCoroutineContext().ensureActive()
                     requireSameAccount(account)
-                    val text = fetchBlob(owner, repo, file.sha)
-                    if (text.isEmpty()) throw IOException("Empty blob for ${file.path}")
-                    RepoPacks.writeText(context, meta, file.path, text)
-                    val size = text.toByteArray(Charsets.UTF_8).size.toLong()
+                    // Raw bytes, stored verbatim: a lossy UTF-8 round-trip corrupted
+                    // non-UTF-8 text blobs (and inflated their size up to ~3x).
+                    val data = fetchBlobBytes(owner, repo, file.sha)
+                    if (data.isEmpty()) throw IOException("Empty blob for ${file.path}")
+                    if (!RepoPacks.writeBytes(context, meta, file.path, data)) {
+                        throw IOException("Unsafe path in offline pack: ${file.path}")
+                    }
+                    val size = data.size.toLong()
                     bytes.addAndGet(size)
                     packed += RepoPackFile(file.path, size, file.sha)
                     report(task, Phase.CODE, done.incrementAndGet(), planned.size, bytes.get())
@@ -760,11 +764,11 @@ object RepoPackSyncer {
     }
 
     /** One retry: GitHub occasionally drops a connection during a long run. */
-    private suspend fun fetchBlob(owner: String, repo: String, sha: String): String {
+    private suspend fun fetchBlobBytes(owner: String, repo: String, sha: String): ByteArray {
         var last: Throwable? = null
         repeat(2) {
             try {
-                return GitHubApi.blobText(owner, repo, sha)
+                return GitHubApi.blobBytes(owner, repo, sha)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {

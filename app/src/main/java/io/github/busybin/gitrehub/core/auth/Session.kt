@@ -1,11 +1,15 @@
 package io.github.busybin.gitrehub.core.auth
 
+import coil.imageLoader
+import io.github.busybin.gitrehub.App
 import io.github.busybin.gitrehub.core.model.User
 import io.github.busybin.gitrehub.core.net.GitHubApi
 import io.github.busybin.gitrehub.core.offline.DraftQueue
 import io.github.busybin.gitrehub.core.offline.RepoPackSyncer
 import io.github.busybin.gitrehub.core.offline.OfflineSaves
+import io.github.busybin.gitrehub.core.notify.NotificationPoster
 import io.github.busybin.gitrehub.core.offline.RepoPacks
+import io.github.busybin.gitrehub.provider.tasks.notification.NotificationForegroundService
 import io.github.busybin.gitrehub.helper.LocalAccountTraces
 import io.github.busybin.gitrehub.helper.PrefGetter
 import io.github.busybin.gitrehub.provider.rest.HttpCache
@@ -71,8 +75,9 @@ object Session {
      * so callers can render it right away.
      */
     suspend fun storeRemoteUser(user: User, scopes: Set<String>? = null): User {
-        TokenStore.updateProfile(user.login, user.name, user.avatarUrl, scopes?.toList())
-        _accountRevision.value = _accountRevision.value + 1
+        if (TokenStore.updateProfile(user.login, user.name, user.avatarUrl, scopes?.toList())) {
+            _accountRevision.value = _accountRevision.value + 1
+        }
         return user
     }
 
@@ -95,15 +100,26 @@ object Session {
             token = clean,
             scopes = response.scopes?.toList().orEmpty(),
         )
-        // A download belongs to the account that started it; stop it before the token changes.
-        RepoPackSyncer.cancelAndJoin(silent = true)
         val previous = TokenStore.current()?.login
-        check(TokenStore.upsert(account, makeCurrent = true)) { "Could not save the account" }
-        if (previous != null && previous != account.login) {
-            clearOfflineCopies(previous)
+        // Shared caches and queued drafts go BEFORE the stored token changes: a request or
+        // draft already in flight must keep answering for the account it started under, never
+        // serve the previous account's cached pages or text to the new one. Draft sends are
+        // also pinned to their account's token (DraftQueue), so this ordering closes the rest.
+        HttpCache.clear()
+        clearImageCaches()
+        if (previous != null && !previous.equals(account.login, ignoreCase = true)) {
             DraftQueue.clear()
         }
-        HttpCache.clear()
+        check(TokenStore.upsert(account, makeCurrent = true)) { "Could not save the account" }
+        // A manual sign-in supersedes the pre-envelope plaintext token: leaving it in MMKV let
+        // a later sign-out resurrect the old account through importLegacyAccount().
+        TokenStore.forgetLegacyToken()
+        // A pack download belongs to the account that started it; stop it once the sign-in is
+        // safely stored (cancelling first used to kill the download even when sign-in failed).
+        RepoPackSyncer.cancelAndJoin(silent = true)
+        if (previous != null && !previous.equals(account.login, ignoreCase = true)) {
+            clearOfflineCopies(previous)
+        }
         PrefGetter.token = account.token
         _accountRevision.value = _accountRevision.value + 1
         return user
@@ -115,7 +131,16 @@ object Session {
      * login screen.
      */
     suspend fun importLegacyAccount(): Boolean {
-        if (TokenStore.current() != null) return false
+        if (TokenStore.current() != null) {
+            // A stored account supersedes the plaintext legacy copy; a process death between
+            // the original upsert and forgetLegacyToken() used to leave it behind forever.
+            TokenStore.forgetLegacyToken()
+            return false
+        }
+        // Locked means a sealed file is waiting for the recovery passphrase; importing here
+        // would take the upsert path that sets the sealed file aside without any explicit
+        // sign-in action from the user.
+        if (TokenStore.isLocked) return false
         val token = TokenStore.legacyToken() ?: return false
         val response = runCatching { GitHubApi.currentUser(token) }.getOrNull() ?: return false
         val user = response.value
@@ -128,9 +153,13 @@ object Session {
             token = token,
             scopes = response.scopes?.toList().orEmpty(),
         )
+        // The network call above took time; a manual sign-in may have completed meanwhile.
+        // Recheck before adopting the legacy account as current.
+        if (TokenStore.current() != null || TokenStore.isLocked) return false
         if (!TokenStore.upsert(account, makeCurrent = true)) return false
         TokenStore.forgetLegacyToken()
         HttpCache.clear()
+        clearImageCaches()
         PrefGetter.token = token
         _accountRevision.value = _accountRevision.value + 1
         return true
@@ -158,13 +187,24 @@ object Session {
      * of the account just left must not be answerable for the one being entered.
      */
     suspend fun switchTo(login: String): Boolean {
+        val current = TokenStore.current()
+        // Already on that account (e.g. a notification tap racing the account switcher):
+        // doing the full clear cycle would wipe this account's own offline copies and drafts.
+        if (current != null && current.login.equals(login, ignoreCase = true)) return true
+        // Validate the target before cancelling anything: switching to a vanished account
+        // must not abort a pack download that is still valid for the current session.
+        val target = TokenStore.accounts().firstOrNull { it.login.equals(login, ignoreCase = true) }
+            ?: return false
+        val previous = current?.login
         RepoPackSyncer.cancelAndJoin(silent = true)
-        val previous = TokenStore.current()?.login
-        if (!TokenStore.setCurrent(login)) return false
-        previous?.let { clearOfflineCopies(it) }
+        // Caches and drafts go before the stored token changes (see loginWithToken); the
+        // previous account's offline copies go only after the switch is safely stored.
+        HttpCache.clear()
+        clearImageCaches()
         // Drafts are the account's own text; they must not be shown or sent under the next account.
         DraftQueue.clear()
-        HttpCache.clear()
+        if (!TokenStore.setCurrent(target.login)) return false
+        previous?.let { clearOfflineCopies(it) }
         PrefGetter.token = TokenStore.current()?.token
         _accountRevision.value = _accountRevision.value + 1
         return true
@@ -176,8 +216,13 @@ object Session {
         // recreate it after the wipe, and recover() would then adopt the half-written pack back
         // into the index for an account that is gone.
         RepoPackSyncer.cancelAndJoin(silent = true)
-        clearOfflineCopies(login)
         val removed = TokenStore.remove(login)
+        // Only wipe the account's offline copies once the removal is actually stored; clearing
+        // first destroyed them even when remove() refused (still current, or the save failed).
+        if (removed) {
+            clearOfflineCopies(login)
+            clearImageCaches()
+        }
         // Removing the last account leaves the app signed out, and logout() will never run: wipe
         // the browsing traces here so "no accounts left" really means "nothing readable left".
         if (removed && TokenStore.accounts().isEmpty()) {
@@ -193,15 +238,28 @@ object Session {
     suspend fun logout() {
         RepoPackSyncer.cancelAndJoin(silent = true)
         val previous = TokenStore.current()?.login
-        previous?.let { clearOfflineCopies(it) }
-        // Signing out wipes the browsing traces too: their keys name private repositories.
-        runCatching { LocalAccountTraces.clear() }
-        // The MMKV key is gone, but the in-memory queue would write it back on the next login.
-        runCatching { DraftQueue.clear() }
+        // Shared caches go before the stored token changes (see loginWithToken); the account's
+        // own offline copies and traces go only after the removal is safely stored.
         HttpCache.clear()
-        TokenStore.clearCurrent()
-        // Signing out of the last account leaves no readable copy anywhere on the device.
-        if (TokenStore.accounts().isEmpty()) runCatching { OfflineSaves.clearAll() }
+        clearImageCaches()
+        val cleared = TokenStore.clearCurrent()
+        // The pre-envelope plaintext token must not resurrect this account on the next launch.
+        TokenStore.forgetLegacyToken()
+        if (cleared) {
+            previous?.let { clearOfflineCopies(it) }
+            // Signing out wipes the browsing traces too: their keys name private repositories.
+            runCatching { LocalAccountTraces.clear() }
+            // The MMKV key is gone, but the in-memory queue would write it back on the next login.
+            runCatching { DraftQueue.clear() }
+            // Signing out of the last account leaves no readable copy anywhere on the device.
+            if (TokenStore.accounts().isEmpty()) runCatching { OfflineSaves.clearAll() }
+        }
+        // Shade rows name private repositories and quote comment text: sign-out removes them
+        // (tapping one would land on the deleted account's dead token), and the foreground
+        // poller stops with the session instead of watching for an account that is gone.
+        runCatching { NotificationPoster.clearThreadRows(App.getInstance()) }
+        // Stop only: the foreground preference itself survives sign-out and re-login.
+        runCatching { NotificationForegroundService.stop(App.getInstance()) }
         PrefGetter.clearCredentials()
         _accountRevision.value = _accountRevision.value + 1
     }
@@ -213,6 +271,21 @@ object Session {
      * Browsing traces are handled separately: they are wiped on sign-out ([logout]) but kept across
      * switches, because they are what keeps already-read threads from turning unread again.
      */
+    /**
+     * Drops Coil's memory and disk image caches. Private-repository README images are fetched
+     * with the account token and cached by URL (see ImageAuthInterceptor), so they must not
+     * survive into another account — the same reason [HttpCache] is cleared on every switch.
+     */
+    private suspend fun clearImageCaches() {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val loader = App.getInstance().imageLoader
+                loader.memoryCache?.clear()
+                loader.diskCache?.clear()
+            }
+        }
+    }
+
     private suspend fun clearOfflineCopies(login: String) = withContext(Dispatchers.IO) {
         runCatching { OfflineSaves.clearAccount(login) }
         runCatching { RepoPacks.clearAccount(login) }

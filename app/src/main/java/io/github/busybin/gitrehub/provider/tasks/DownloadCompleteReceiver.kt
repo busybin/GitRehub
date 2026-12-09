@@ -28,28 +28,42 @@ class DownloadCompleteReceiver : BroadcastReceiver() {
         // so any app can forge it. Only ids this app enqueued are handled: otherwise a third party
         // could post a "download complete" notification under our name with an arbitrary title.
         if (!DownloadIds.isOurs(id)) return
-        DownloadIds.forget(id)
         val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: return
+        var terminal = false
         runCatching {
-            manager.query(DownloadManager.Query().setFilterById(id))?.use { cursor ->
-                if (!cursor.moveToFirst()) return@use
-                val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-                val title = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE))
-                    ?.takeIf { it.isNotBlank() } ?: "download"
-                when (status) {
-                    DownloadManager.STATUS_SUCCESSFUL -> {
-                        val mime = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE))
-                        notifyDone(context, manager, id, title, mime)
+            val cursor = manager.query(DownloadManager.Query().setFilterById(id))
+            if (cursor == null) {
+                terminal = true
+            } else {
+                cursor.use {
+                    if (!it.moveToFirst()) {
+                        // No such download row any more: the id is stale, drop it.
+                        terminal = true
+                        return@use
                     }
-                    // A failed transfer otherwise vanishes without a trace: no file, no progress entry,
-                    // nothing in the notification shade. Say what happened and where nothing was saved.
-                    DownloadManager.STATUS_FAILED -> {
-                        val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
-                        notifyFailed(context, id, title, reason)
+                    val status = it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                    val title = it.getString(it.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE))
+                        ?.takeIf { title -> title.isNotBlank() } ?: "download"
+                    when (status) {
+                        DownloadManager.STATUS_SUCCESSFUL -> {
+                            val mime = it.getString(it.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE))
+                            notifyDone(context, manager, id, title, mime)
+                            terminal = true
+                        }
+                        // A failed transfer otherwise vanishes without a trace: no file, no progress entry,
+                        // nothing in the notification shade. Say what happened and where nothing was saved.
+                        DownloadManager.STATUS_FAILED -> {
+                            val reason = it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                            notifyFailed(context, id, title, reason)
+                            terminal = true
+                        }
                     }
                 }
             }
         }
+        // Forget only on a terminal outcome: a forged broadcast naming a still-running download
+        // must not unregister the real completion that follows it.
+        if (terminal) DownloadIds.forget(id)
     }
 
     private fun notifyDone(context: Context, manager: DownloadManager, id: Long, title: String, mime: String?) {

@@ -1195,8 +1195,9 @@ GitHub has no push channel for third-party clients, so this is real polling: the
     <string name="m3_recovery_set_desc">Adds a passphrase that can reopen the saved accounts after a factory reset or a system reflash. The backup alone cannot, because the device key is never backed up. Keep it somewhere safe.</string>
     <string name="m3_recovery_remove">Remove</string>
     <string name="m3_recovery_wrong">Wrong passphrase</string>
-    <string name="m3_recovery_key_in_backup">Keep the account key in the backup</string>
-    <string name="m3_recovery_key_in_backup_desc">A restored backup then logs in with no extra step. Anyone who copies the file can read the accounts, so turn this off if the backups are not somewhere you trust.</string>
+    <string name="m3_recovery_key_in_backup">Keep the account key in the account file</string>
+    <string name="m3_recovery_key_in_backup_desc">Only for a copy of the account file itself, such as a restic dump of the app data — Android system backup and the settings export never contain it. Anyone who copies that file can then read the accounts. Off: a restored copy needs the recovery passphrase.</string>
+    <string name="m3_recovery_remove_blocked">Turn on “Keep the account key in the account file” first, or keep the passphrase. Without one of them, a restored copy cannot be opened.</string>
     <string name="m3_recovery_set_confirm">Set passphrase</string>
     <string name="m3_recovery_too_short">Use at least 8 characters.</string>
     <string name="m3_recovery_set_failed">Could not save the passphrase. Please try again.</string>
@@ -1244,6 +1245,7 @@ GitHub has no push channel for third-party clients, so this is real polling: the
     <string name="m3_translate_model_name">Model</string>
     <string name="m3_translate_api_key">API key</string>
     <string name="m3_translate_api_key_desc">Stored encrypted on this device. Leave empty for a local server that needs no key.</string>
+    <string name="m3_translate_key_save_failed">Could not save the API key securely. It may not be there after the app restarts; check the storage space and try again.</string>
     <string name="m3_translate_show_original_desc">Off shows only the translation. Keeping the original makes it easy to check terms and code.</string>
     <string name="m3_translate_cache">Translation cache</string>
     <string name="m3_translate_cache_desc">%1$s in %2$d paragraphs. Translations are reused across repositories.</string>
@@ -1257,6 +1259,7 @@ GitHub has no push channel for third-party clients, so this is real polling: the
     <string name="m3_translate_failed_title">Translation failed</string>
     <string name="m3_translate_failed_hint">Check the engine in Settings → README translation, and make sure the on-device model is downloaded.</string>
     <string name="m3_translate_needs_model">Download the on-device model first: Settings → README translation.</string>
+    <string name="m3_translate_private_blocked">Private repositories are never sent to a remote translation service. Switch to the on-device engine to translate this README.</string>
     <string name="m3_translate_needs_arm64">On-device translation needs Android 9+ on a 64-bit ARM device.</string>
     <string name="m3_translate_device_model_clear">Delete the on-device model</string>
     <string name="m3_trending_delta">+%1$s today</string>

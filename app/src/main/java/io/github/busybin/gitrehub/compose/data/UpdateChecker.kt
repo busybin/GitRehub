@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
+import java.net.URI
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
@@ -121,26 +122,45 @@ object UpdateChecker {
                 url = url,
                 notes = root["body"]?.runCatching { jsonPrimitive.content }?.getOrNull()?.trim()
                     ?.takeIf { it.isNotEmpty() },
-                apkUrl = apkAssetUrl(root),
+                apkUrl = apkAssetUrl(root, version),
             )
         } else {
             Result.UpToDate
         }
     }
 
-    /** First `.apk` asset, if any; the UI falls back to opening the release page. */
-    private fun apkAssetUrl(root: JsonObject): String? {
+    /**
+     * The release APK URL, if one can be picked unambiguously; the UI falls back to opening the
+     * release page otherwise. Only https URLs on GitHub's own download hosts are accepted, and
+     * with several APK assets only the expected `GitRehub_V<version>.apk` name qualifies — a
+     * blind first-match could hand the user another ABI's or a debug build to install.
+     */
+    private fun apkAssetUrl(root: JsonObject, version: Int): String? {
         val assets = root["assets"]?.runCatching { jsonArray }?.getOrNull() ?: return null
-        return assets.asSequence()
+        val candidates = assets.asSequence()
             .mapNotNull { it.runCatching { jsonObject }.getOrNull() }
-            .firstOrNull { obj ->
-                obj["name"]?.runCatching { jsonPrimitive.content }?.getOrNull()
-                    ?.endsWith(".apk", true) == true
+            .mapNotNull { obj ->
+                val name = obj["name"]?.runCatching { jsonPrimitive.content }?.getOrNull()
+                val url = obj["browser_download_url"]?.runCatching { jsonPrimitive.content }?.getOrNull()
+                if (name != null && url != null && name.endsWith(".apk", true) && isAllowedUpdateUrl(url)) {
+                    name to url
+                } else {
+                    null
+                }
             }
-            ?.get("browser_download_url")
-            ?.runCatching { jsonPrimitive.content }
-            ?.getOrNull()
+            .toList()
+        if (candidates.isEmpty()) return null
+        candidates.firstOrNull { it.first.equals("GitRehub_V$version.apk", ignoreCase = true) }
+            ?.second
+            ?: candidates.singleOrNull()?.second
     }
+
+    /** True only for https URLs on GitHub's own download hosts (same rule as the installer). */
+    private fun isAllowedUpdateUrl(url: String): Boolean = runCatching {
+        val uri = URI.create(url)
+        uri.scheme.equals("https", ignoreCase = true) &&
+            uri.host?.lowercase() in setOf("github.com", "objects.githubusercontent.com")
+    }.getOrDefault(false)
 
     /** `V12` / `v12` / `12` to 12; null when unparsable (= failure, not "update available"). */
     fun versionFromTag(tag: String): Int? =

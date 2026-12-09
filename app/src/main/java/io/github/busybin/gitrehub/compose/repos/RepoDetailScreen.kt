@@ -210,8 +210,11 @@ fun RepoDetailScreen(
         // not restarted by the offline banner / refresh swapping the HTML underneath it.
         val readmeHtml = detail.readmeHtml
         val translation = remember(owner, name) {
-            ReadmeTranslationState(scope, context, readmeHtml.orEmpty())
+            ReadmeTranslationState(scope, context, readmeHtml.orEmpty(), repo.isPrivate)
         }
+        // A refresh swaps the README HTML in place; the state must follow it instead of
+        // translating (and showing) the first HTML forever.
+        LaunchedEffect(readmeHtml) { translation.onHtmlChanged(readmeHtml.orEmpty()) }
         val trigger by TranslatePrefs.trigger.collectAsStateWithLifecycle()
         // Auto mode translates as soon as a README exists; manual waits for the button. Private
         // repositories are never translated on their own: the settings text promises translation is
@@ -720,7 +723,9 @@ fun RepoDetailScreen(
                     // original" while the README stayed untranslated. Say what went wrong and
                     // where to fix it (usually the model or the engine in settings).
                     val translateError = translation.error
-                    if (translateError != null && !translation.hasTranslation) {
+                    // Also shown over a partial translation once the run finished: some
+                    // paragraphs still show the source text, and that must not be silent.
+                    if (translateError != null && !translation.running) {
                         Card(
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.errorContainer,

@@ -59,7 +59,9 @@ object SavedPrefs {
 
     /** Replace both lists at once (settings import). */
     fun replaceAll(searches: List<SavedSearch>, favorites: Set<String>) {
-        writeSearches(searches.take(MAX_SEARCHES))
+        // Sanitise like saveSearch does: a poisoned backup with duplicate (query, scope) rows
+        // used to persist verbatim and crash the search screen's LazyRow keys on every open.
+        writeSearches(sanitize(searches))
         PrefHelper.putStringSet(KEY_FAVORITES, favorites)
         _favorites.value = favorites
     }
@@ -69,13 +71,20 @@ object SavedPrefs {
         _searches.value = value
     }
 
+    /** Trims, drops blanks and duplicates (first wins), caps the list — the saveSearch invariants. */
+    private fun sanitize(value: List<SavedSearch>): List<SavedSearch> =
+        value.map { SavedSearch(it.query.trim(), it.scope) }
+            .filter { it.query.isNotEmpty() }
+            .distinctBy { it.query to it.scope }
+            .take(MAX_SEARCHES)
+
     private fun readSearches(): List<SavedSearch> {
         val raw = PrefHelper.getString(KEY_SEARCHES) ?: return emptyList()
-        runCatching { json.decodeFromString<List<SavedSearch>>(raw) }.getOrNull()?.let { return it }
+        runCatching { json.decodeFromString<List<SavedSearch>>(raw) }.getOrNull()?.let { return sanitize(it) }
         // Legacy tab-separated rows from before the JSON format.
-        return raw.lineSequence().mapNotNull { line ->
+        return sanitize(raw.lineSequence().mapNotNull { line ->
             val at = line.indexOf('\t')
             if (at <= 0) null else SavedSearch(line.substring(at + 1), line.take(at))
-        }.toList()
+        }.toList())
     }
 }

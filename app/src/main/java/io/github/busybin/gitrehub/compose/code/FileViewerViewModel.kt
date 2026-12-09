@@ -51,20 +51,39 @@ class FileViewerViewModel : ViewModel() {
 
     private suspend fun fetch(owner: String, repo: String, path: String, ref: String?): FileContent {
         localFile(owner, repo, path, ref)?.let { return it }
-        val entry: CodeEntry? = RepoContent.file(owner, repo, path, ref)
-        val name = entry?.name ?: path.substringAfterLast('/')
+        // A branch with a slash (feature/x) arrives from a deep link split as ref=feature,
+        // path=x/…: the first-segment split is a guess. On a 404, shift path segments back
+        // into the ref until the file resolves (bounded); non-404 errors keep surfacing.
+        var resolvedRef = ref
+        var resolvedPath = path
+        var entry: CodeEntry? = null
+        var shifts = 0
+        while (true) {
+            try {
+                entry = RepoContent.file(owner, repo, resolvedPath, resolvedRef)
+                break
+            } catch (e: io.github.busybin.gitrehub.core.net.ApiException) {
+                val canShift = e.error.status == 404 && !resolvedRef.isNullOrBlank() &&
+                    resolvedPath.contains('/') && shifts < 6
+                if (!canShift) throw e
+                resolvedRef = resolvedRef + "/" + resolvedPath.substringBefore('/')
+                resolvedPath = resolvedPath.substringAfter('/')
+                shifts++
+            }
+        }
+        val name = entry?.name ?: resolvedPath.substringAfterLast('/')
         val tooBig = (entry?.size ?: 0) > RepoContent.MAX_PREVIEW_BYTES
         val isImage = entry?.isImage == true
         val text = when {
             tooBig || isImage -> null
             else -> entry?.let { RepoContent.text(it) }
         }
-        val lastCommit = RepoStats.lastCommit(owner, repo, path, ref)
+        val lastCommit = RepoStats.lastCommit(owner, repo, resolvedPath, resolvedRef)
         val lastModified = lastCommit?.date?.let { java.util.Date.from(it) }
         return FileContent(
             name = name,
-            path = entry?.path ?: path,
-            ref = ref,
+            path = entry?.path ?: resolvedPath,
+            ref = resolvedRef,
             size = entry?.size ?: 0,
             htmlUrl = entry?.htmlUrl,
             apiUrl = entry?.url,

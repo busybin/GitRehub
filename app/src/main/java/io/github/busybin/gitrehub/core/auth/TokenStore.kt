@@ -46,7 +46,10 @@ object TokenStore {
     private const val LEGACY_TOKEN_KEY = "token"
     private const val MIN_PASSPHRASE = 8
 
-    /** Keeps the data key inside the file so a restored backup opens without any user input. */
+    /**
+     * Opt-in only: keeps the data key inside the account file so a restored copy of that file
+     * opens without any user input. Off by default — the file would otherwise carry its own key.
+     */
     private const val KEY_IN_BACKUP = "accounts.keyInBackup"
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -60,7 +63,7 @@ object TokenStore {
     /** Data key of the current envelope; reused so both wrappers stay valid across saves. */
     private var dek: ByteArray? = null
     private var passWrap: AccountEnvelope.PassWrap? = null
-    private val deviceKey: DeviceKey = KeystoreDeviceKey
+    private val deviceKey: DeviceKey = KeystoreDeviceKey.accounts
 
     /** Set when the device key can no longer open the file but a passphrase wrapper exists. */
     @Volatile
@@ -86,20 +89,28 @@ object TokenStore {
         file = File(context.applicationContext.filesDir, FILE_NAME)
         state = readFile()
         seedTokenMirror()
-        upgradeKeyInBackup()
+        stripRawKeyUnlessOptedIn()
     }
 
     /**
-     * Files written before "keep the key in the backup" became the default get the raw key added on
-     * the first launch after the update, so an existing install is covered without the user having
-     * to edit anything.
+     * Undoes the old default-on behaviour deliberately: files written while keeping the key in
+     * the file was the default carry their own data key in the clear, so anyone who copies
+     * `accounts.bin` can read every token in it. On the first launch after the update, an
+     * install that never explicitly turned the option on gets the raw key stripped again —
+     * the device-keystore wrapper remains, so this device keeps signing in exactly as before.
+     *
+     * Two cases are left alone: the user explicitly opted in (the preference is on), and a file
+     * this device's keystore cannot open (it was unlocked through the raw key itself, so
+     * stripping it would brick the accounts). A locked file is never touched here either.
      */
-    private fun upgradeKeyInBackup() {
-        if (needsUnlock || !keepKeyInBackup()) return
+    private fun stripRawKeyUnlessOptedIn() {
+        if (needsUnlock || keepKeyInBackup()) return
         val target = file ?: return
         val snapshot = state ?: return
+        if (snapshot.accounts.isEmpty()) return
         val bytes = runCatching { target.readBytes() }.getOrNull() ?: return
-        if (!AccountEnvelope.isEnvelope(bytes) || AccountEnvelope.hasRawKey(bytes)) return
+        if (!AccountEnvelope.isEnvelope(bytes) || !AccountEnvelope.hasRawKey(bytes)) return
+        if (!AccountEnvelope.canOpenOnDevice(bytes, deviceKey)) return
         persist(snapshot)
     }
 
@@ -121,22 +132,43 @@ object TokenStore {
     /** Adds or replaces an account; false means the file could not be written. */
     @Synchronized
     fun upsert(account: StoredAccount, makeCurrent: Boolean): Boolean {
+        val wasLocked = locked
         if (locked) {
-            // "Sign in again" is an explicit choice to abandon the sealed file. Preserve it
-            // under a .lost name instead of silently replacing the only recovery path.
+            // "Sign in again" is an explicit choice to abandon the sealed file. Copy it aside
+            // under a .lost name instead of silently replacing the only recovery path — a copy,
+            // not a rename, so a failed save below leaves the sealed file exactly where it was.
             val sealed = file ?: return false
-            abandon(sealed)
+            runCatching {
+                sealed.copyTo(File(sealed.parentFile, "$FILE_NAME.lost-${System.currentTimeMillis()}"))
+            }
             locked = false
             needsUnlock = false
             unlockRequested.value = false
+            // The sealed file's wrappers belong to its data key, which this new file does not
+            // reuse; carrying them over would leave an unwrap that yields the wrong key.
+            dek = null
+            passWrap = null
         }
         val snapshot = state ?: AccountFile()
-        val others = snapshot.accounts.filterNot { it.login.equals(account.login, ignoreCase = true) }
+        // Same login replaces that entry; same stable id under a new login (GitHub rename
+        // re-login) replaces the old-login entry too, or the same token would survive sign-out
+        // of the renamed account under the old name.
+        val others = snapshot.accounts.filterNot { existing ->
+            existing.login.equals(account.login, ignoreCase = true) ||
+                (account.id != 0L && existing.id == account.id)
+        }
         val next = AccountFile(
             current = if (makeCurrent) account.login else snapshot.current,
             accounts = others + account,
         )
-        if (!persist(next)) return false
+        if (!persist(next)) {
+            if (wasLocked) {
+                locked = true
+                needsUnlock = true
+                unlockRequested.value = true
+            }
+            return false
+        }
         state = next
         seedTokenMirror()
         return true
@@ -145,14 +177,19 @@ object TokenStore {
     @Synchronized
     fun updateProfile(login: String, name: String?, avatarUrl: String?, scopes: List<String>?): Boolean {
         val snapshot = state ?: return false
+        var matched = false
         val updated = snapshot.accounts.map { account ->
             if (!account.login.equals(login, ignoreCase = true)) account
-            else account.copy(
-                name = name ?: account.name,
-                avatarUrl = avatarUrl ?: account.avatarUrl,
-                scopes = scopes ?: account.scopes,
-            )
+            else {
+                matched = true
+                account.copy(
+                    name = name ?: account.name,
+                    avatarUrl = avatarUrl ?: account.avatarUrl,
+                    scopes = scopes ?: account.scopes,
+                )
+            }
         }
+        if (!matched) return false
         val next = snapshot.copy(accounts = updated)
         if (!persist(next)) return false
         state = next
@@ -209,18 +246,33 @@ object TokenStore {
         needsUnlock = false
         unlockRequested.value = false
         file?.delete()
+        PrefHelper.clearKey<Boolean>(KEY_IN_BACKUP)
+        forgetLegacyToken()
         PrefGetter.token = null
     }
 
     private fun readFile(): AccountFile {
         val target = file ?: return AccountFile()
-        val bytes = runCatching { target.readBytes() }.getOrNull() ?: return AccountFile()
+        if (!target.exists()) return AccountFile()
+        val bytes = try {
+            target.readBytes()
+        } catch (readError: Exception) {
+            // The file is there but could not be read (transient IO error). Pretending it is
+            // absent would let the next save silently replace every stored account, so lock
+            // the store for this run instead: an explicit sign-in copies the file aside first.
+            locked = true
+            needsUnlock = false
+            unlockRequested.value = false
+            return AccountFile()
+        }
         if (bytes.isNotEmpty() && !AccountEnvelope.isEnvelope(bytes)) return migrateLegacy(target, bytes)
         passWrap = runCatching { AccountEnvelope.passWrap(bytes) }.getOrNull()
         return when (val opened = AccountEnvelope.open(bytes, deviceKey)) {
             is AccountEnvelope.Opened.Ok -> {
                 dek = opened.dek
-                decode(opened.plain)
+                // Verified envelope, undecodable payload (schema drift): never overwrite the
+                // only copy with an empty snapshot — abandon() keeps it aside instead.
+                decode(opened.plain) ?: abandon(target)
             }
 
             AccountEnvelope.Opened.Locked -> {
@@ -239,9 +291,9 @@ object TokenStore {
     /** Adopts a v1 file (whole payload wrapped by the keystore) and rewrites it as an envelope. */
     private fun migrateLegacy(target: File, bytes: ByteArray): AccountFile {
         val plain = deviceKey.unwrap(bytes) ?: return abandon(target)
+        val snapshot = decode(plain) ?: return abandon(target)
         dek = AccountEnvelope.newDek()
         passWrap = null
-        val snapshot = decode(plain)
         state = snapshot
         persist(snapshot)
         return snapshot
@@ -255,9 +307,10 @@ object TokenStore {
         return AccountFile()
     }
 
-    private fun decode(plain: ByteArray): AccountFile =
+    /** Null when the payload does not decode; callers must not overwrite the file in that case. */
+    private fun decode(plain: ByteArray): AccountFile? =
         runCatching { json.decodeFromString(AccountFile.serializer(), plain.decodeToString()) }
-            .getOrDefault(AccountFile())
+            .getOrNull()
 
     @Synchronized
     fun unlock(passphrase: String): Boolean {
@@ -265,11 +318,11 @@ object TokenStore {
         val bytes = runCatching { target.readBytes() }.getOrNull() ?: return false
         val opened = AccountEnvelope.open(bytes, deviceKey, passphrase) as? AccountEnvelope.Opened.Ok
             ?: return false
+        val snapshot = decode(opened.plain) ?: return false
         val previousDek = dek
         val previousPass = passWrap
         dek = opened.dek
         passWrap = runCatching { AccountEnvelope.passWrap(bytes) }.getOrNull()
-        val snapshot = decode(opened.plain)
         // persist() refuses to write while locked, so open the guard only for this write. If the
         // re-wrap fails, restore the lock: a later launch must ask again instead of trusting memory.
         locked = false
@@ -297,12 +350,14 @@ object TokenStore {
     fun hasRecoveryPassphrase(): Boolean = passWrap != null
 
     /**
-     * True by default: the key is stored in the file, so a restic/restoid restore logs straight in.
-     * Off means "whoever copies the file cannot read the accounts", and a restore needs the
-     * recovery passphrase instead.
+     * False by default: the account file must not carry its own data key, or anyone who copies
+     * `accounts.bin` can read every token in it. Turning it on is for a restic/restoid-style
+     * copy of the app data that should log straight back in after a restore; with it off, a
+     * restore needs the recovery passphrase instead. Android system backup never contains the
+     * file either way (`allowBackup="false"`), and neither does the in-app settings export.
      */
     fun keepKeyInBackup(): Boolean =
-        runCatching { PrefHelper.getBoolean(KEY_IN_BACKUP, true) }.getOrDefault(true)
+        runCatching { PrefHelper.getBoolean(KEY_IN_BACKUP, false) }.getOrDefault(false)
 
     /**
      * False when the toggle was refused: without a recovery passphrase, a restored backup would be
@@ -342,24 +397,17 @@ object TokenStore {
     fun clearRecoveryPassphrase(): Boolean {
         if (locked) return false
         val snapshot = state ?: return false
-        // The file must keep at least one wrapper that survives a new device. Dropping the
-        // passphrase while the raw key is absent would leave only the keystore wrapper, and a
-        // restore elsewhere would open nothing — the file gets abandoned and the accounts are gone.
-        // Removing the passphrase is a legitimate privacy choice, so satisfy the invariant the other
-        // way: write the data key into the backup, then drop the wrapper.
-        val wasInBackup = keepKeyInBackup()
-        if (!wasInBackup) {
-            PrefHelper.putAny(KEY_IN_BACKUP, true)
-            if (dek == null) {
-                PrefHelper.putAny(KEY_IN_BACKUP, wasInBackup)
-                return false
-            }
-        }
+        // The file must keep at least one wrapper that survives a new device: the passphrase
+        // being removed, or the raw key the user explicitly opted into keeping in the file.
+        // Dropping the passphrase while the raw key is absent would leave only the keystore
+        // wrapper, and a restore elsewhere would open nothing. Refuse instead of silently
+        // turning the raw key on as a side effect — that downgrade is the user's call in the
+        // settings toggle, where the warning is in front of them.
+        if (!keepKeyInBackup()) return false
         val previous = passWrap
         passWrap = null
         if (!persist(snapshot)) {
             passWrap = previous
-            if (!wasInBackup) PrefHelper.putAny(KEY_IN_BACKUP, wasInBackup)
             return false
         }
         return true
@@ -383,6 +431,10 @@ object TokenStore {
                 keepRawKey = keepKeyInBackup(),
             )
         }.getOrNull() ?: return false
+        // With the raw key off by default, a failed device wrap (keystore dying between read
+        // and save) would seal a file with no wrapper at all — permanently unreadable, and the
+        // read path would abandon it. Refuse to save in that state and keep the old file.
+        if (!AccountEnvelope.hasAnyWrapper(sealedBytes)) return false
         return runCatching {
             val tmp = File(target.parentFile, "$FILE_NAME.tmp")
             FileOutputStream(tmp).use { out ->
@@ -400,6 +452,18 @@ object TokenStore {
                 // and report failure instead; the caller re-reads and retries.
                 tmp.delete()
                 return false
+            }
+            // The file content is fsynced; the rename's directory entry is not, so a power loss
+            // right after a reported-successful save could roll the name back to the old file
+            // (or none). Sync the parent directory too; filesystems that refuse simply skip it.
+            runCatching {
+                val parent = target.parentFile ?: return@runCatching
+                val fd = android.system.Os.open(parent.absolutePath, android.system.OsConstants.O_RDONLY, 0)
+                try {
+                    android.system.Os.fsync(fd)
+                } finally {
+                    android.system.Os.close(fd)
+                }
             }
             true
         }.getOrDefault(false)

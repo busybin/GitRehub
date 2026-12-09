@@ -25,6 +25,7 @@ data class RefItem(
  * the name and the short sha.
  */
 class BranchesViewModel : PagedViewModel<RefItem>() {
+    override fun itemKey(item: RefItem): Any? = item.name
 
     private var owner: String = ""
     private var repo: String = ""

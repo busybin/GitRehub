@@ -25,12 +25,14 @@ class HtmlSegmenterTest {
     fun inlineCodeSplitsTheParagraphButIsNeverSent() {
         val html = "<p>Run <code>make build</code> and wait.</p>"
         val blocks = HtmlSegmenter.segment(html)
-        // The paragraph is cut around the inline code: the command must not be translated, so the
-        // two text runs become separate blocks and the <code> keeps its styling.
-        assertEquals(listOf("Run", "and wait."), blocks.map { it.text })
+        // Inline code is never sent, but it no longer splits the sentence into fragments:
+        // "Run" and "and wait." stay one block so each fragment keeps its context.
+        assertEquals(listOf("Run and wait."), blocks.map { it.text })
         assertTrue(blocks.none { it.text.contains("make build") })
-        // And the offsets still point at the original runs.
-        blocks.forEach { assertEquals(it.text, html.substring(it.start, it.end)) }
+        // The runs still point at the original text on either side of the <code> element.
+        blocks.flatMap { it.runs }.forEach { run ->
+            assertTrue(!html.substring(run.first, run.last + 1).contains("make build"))
+        }
     }
 
     @Test

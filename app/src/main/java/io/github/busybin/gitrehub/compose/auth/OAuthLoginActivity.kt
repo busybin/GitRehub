@@ -84,6 +84,13 @@ class OAuthLoginActivity : ComponentActivity() {
     }
 
     private fun openAuthorization() {
+        // This activity is exported for the OAuth redirect, so any app can also launch it
+        // plainly; without a configured client id that only opened a browser on a broken
+        // authorize URL. The Compose login screen already hides OAuth in that case.
+        if (!GithubConfigHelper.isConfigured) {
+            finish()
+            return
+        }
         val url = Uri.Builder().scheme("https")
             .authority("github.com")
             .appendPath("login")

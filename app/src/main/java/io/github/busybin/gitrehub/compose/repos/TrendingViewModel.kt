@@ -29,6 +29,7 @@ enum class TrendingPeriod(@StringRes val labelRes: Int) {
  * pagination, so [hasMore] is always false. Changing the period or language refetches.
  */
 class TrendingViewModel : PagedViewModel<Repo>() {
+    override fun itemKey(item: Repo): Any? = item.fullName.ifBlank { null }
 
     /** `null` = every language; otherwise a page slug from [LANGUAGES]. */
     private val _language = MutableStateFlow<String?>(null)

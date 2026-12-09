@@ -62,6 +62,16 @@ abstract class PagedViewModel<T> : ViewModel() {
     protected abstract suspend fun fetch(page: Int): PageResult<T>
 
     /**
+     * Stable identity of one row for cross-page de-duplication, or null when the model has none.
+     *
+     * Lists ordered by activity shift under pagination: an item created between page 1 and
+     * page 2 pushes the boundary row onto both pages. Without de-duplication that row enters
+     * the list twice, and screens keying LazyColumn rows by the same identity crash on the
+     * duplicate key. Subclasses with a stable id/sha/login override this.
+     */
+    protected open fun itemKey(item: T): Any? = null
+
+    /**
      * Optional: the same page, served **only** from the HTTP disk cache (no network).
      *
      * When a screen implements this, [refresh] paints it first, so opening the app shows the last
@@ -155,7 +165,11 @@ abstract class PagedViewModel<T> : ViewModel() {
                     page = next
                     _hasMore.value = result.hasMore
                 } else {
-                    accumulated.addAll(result.items)
+                    val seen = accumulated.mapNotNull { itemKey(it) }.toMutableSet()
+                    accumulated.addAll(result.items.filter { item ->
+                        val key = itemKey(item)
+                        key == null || seen.add(key)
+                    })
                     page = next
                     _hasMore.value = result.hasMore
                     _state.value = LoadState.Ready(accumulated.toList())

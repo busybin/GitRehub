@@ -177,6 +177,15 @@ class BetterLinkMovementExtended private constructor(context: Context) : LinkMov
             span.onClick(textView)
             return
         }
+        // Plain action spans (the code block's "Copy code" label, the auto-load-off "Image"
+        // label) are not links: their visible text is not a URL. Routing them through the
+        // link listener made HtmlHelper launchUri("Copy code") in a browser and the span's
+        // own onClick never ran. Only URLSpan goes through the listener; everything else
+        // runs its own action.
+        if (span !is URLSpan) {
+            span.onClick(textView)
+            return
+        }
         val spanUrl = spanWithText.text()
         val handled =
             onLinkClickListener != null && onLinkClickListener!!(textView, spanUrl)
@@ -186,6 +195,9 @@ class BetterLinkMovementExtended private constructor(context: Context) : LinkMov
     }
 
     private fun dispatchUrlLongClick(textView: TextView, spanWithText: ClickableSpanWithText) {
+        // No link menu for plain action spans: their visible text is not a URL to copy/open.
+        val span = spanWithText.span()
+        if (span !is URLSpan && span !is ImageClickSpan) return
         val spanUrl = spanWithText.text()
         if (onLinkLongClickListener != null) onLinkLongClickListener!!(
             textView,
