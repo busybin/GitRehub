@@ -13,9 +13,9 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * On-device translation through Foxlet (Bergamot + Mozilla models).
  *
- * Why this exists rather than ML Kit: the models ship through Google Play Services, and GitRehub has
- * an F-Droid build; requiring GMS would exclude it. Foxlet has no GMS dependency, and the text never leaves
- * the device.
+ * Why this exists rather than ML Kit: the models ship through Google Play Services, and this app
+ * also targets an F-Droid build; requiring GMS would exclude it. Foxlet has no GMS dependency,
+ * and the text never leaves the device.
  *
  * Two hard constraints, both enforced here instead of in the build:
  * - **arm64-v8a only** — the SDK ships a single ABI. On other devices this engine reports itself

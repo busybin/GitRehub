@@ -72,7 +72,7 @@ android {
                 enableV3Signing = true
                 keyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: ""
             } else {
-                println("WARNING: app/release-keystore.jks not found — release builds will be unsigned.")
+                println("WARNING: release keystore not found — release builds will be unsigned.")
             }
         }
     }

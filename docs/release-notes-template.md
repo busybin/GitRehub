@@ -1,7 +1,7 @@
 # Release notes template
 
 Every release body uses this skeleton, in this order. Empty sections are deleted,
-sections; V8 switched to prose topic sections with no install or checksum
+never left as empty headings.
 
 ```markdown
 # GitRehub V<n>

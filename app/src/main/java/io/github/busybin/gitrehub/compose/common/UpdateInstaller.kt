@@ -52,7 +52,7 @@ object UpdateInstaller {
     private const val MAX_APK_BYTES = 200L * 1024 * 1024
 
     /**
-     * SHA-256 of the release signing certificate (CN=GitRehub). Rotation means changing
+     * SHA-256 of the release signing certificate. Rotation means changing
      * this constant in the same release that rotates the key — installs from before the rotation
      * will then refuse the new APK, which is the system behaviour for a new signer anyway.
      */
