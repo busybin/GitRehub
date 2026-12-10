@@ -7,7 +7,8 @@ package io.github.busybin.gitrehub.core.translate
  * - [OpenAiCompatTranslator] — any OpenAI-compatible `/chat/completions` endpoint .
  * - [FoxletTranslator] — the on-device Bergamot engine , no network at all.
  *
- * Keeping one interface is the whole point of the decision recorded in
+ * Keeping one interface is the whole point of the recorded design decision for
+ * this feature: supporting a new vendor means letting the user paste a
  * base URL, never adding a class.
  */
 interface Translator {

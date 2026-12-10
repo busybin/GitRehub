@@ -217,6 +217,7 @@ object HtmlSegmenter {
      */
     internal fun sanitize(text: String): String {
         var t = text.trim()
+        // Engines sometimes prefix the answer with a label; strip the common ones.
         t = t.removePrefix("Translation:").removePrefix("译文：").removePrefix("译文:").trim()
         t = t.removeSurrounding("```", "```").trim()
         t = t.removeSurrounding("\"", "\"").trim()
