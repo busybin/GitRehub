@@ -37,4 +37,4 @@ structure per release.
 
 Do not commit credentials. OAuth settings are read from environment variables on the build machine
 (`GITHUB_CLIENT_ID`, `OAUTH_REDIRECT_URL`); the release keystore is kept outside the repo,
-which is git-ignored and must never be committed.
+is git-ignored, and must never be committed.
