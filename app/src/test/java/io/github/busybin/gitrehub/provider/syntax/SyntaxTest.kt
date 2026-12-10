@@ -37,6 +37,7 @@ class SyntaxTest {
         val code = """
             @Composable
             fun greet(name: String): String {
+                // 一行注释
                 val n = 42
                 return "hi " + name
             }
