@@ -58,6 +58,10 @@ class DiscussionDetailViewModel : ViewModel() {
     private val _permissions = MutableStateFlow<RepoPermissions?>(null)
     val permissions: StateFlow<RepoPermissions?> = _permissions.asStateFlow()
 
+    /** Load-more failure message; the loaded comments stay, the footer offers a retry. */
+    private val _commentsError = MutableStateFlow<UiText?>(null)
+    val commentsError: StateFlow<UiText?> = _commentsError.asStateFlow()
+
     private val _commentsRefreshing = MutableStateFlow(false)
     val commentsRefreshing: StateFlow<Boolean> = _commentsRefreshing.asStateFlow()
 
@@ -77,6 +81,12 @@ class DiscussionDetailViewModel : ViewModel() {
     /** A refresh asked for while another comment request was in flight; drained when it finishes. */
     private var pendingRefresh = false
 
+    /** Bumped by every [load]; completions for an older discussion are dropped. */
+    private var generation = 0
+
+    /** Accept/un-accept in flight, so a double tap cannot fire the mutation twice. */
+    private var answerBusy = false
+
     fun load(owner: String, repo: String, number: Int, force: Boolean = false) {
         val newKey = "$owner/$repo#$number"
         if (!force && key == newKey && _state.value is LoadState.Ready) return
@@ -84,15 +94,21 @@ class DiscussionDetailViewModel : ViewModel() {
         this.owner = owner
         this.repo = repo
         this.number = number
+        val gen = ++generation
         loadComments()
         viewModelScope.launch {
-            _answer.value = runCatching { GitHubApi.discussionAnswerInfo(owner, repo, number) }.getOrNull()
-            _myLogin.value = runCatching { Session.currentAccount()?.login }.getOrNull()
-            _permissions.value = runCatching {
+            val info = runCatching { GitHubApi.discussionAnswerInfo(owner, repo, number) }.getOrNull()
+            val login = runCatching { Session.currentAccount()?.login }.getOrNull()
+            val perms = runCatching {
                 withContext(Dispatchers.IO) { GitHubApi.repo(owner, repo).permissions }
             }.getOrNull()
+            if (gen == generation) {
+                _answer.value = info
+                _myLogin.value = login
+                _permissions.value = perms
+            }
         }
-        viewModelScope.launchLoad({ _state.value = it }) { fetch(owner, repo, number) }
+        viewModelScope.launchLoad({ if (gen == generation) _state.value = it }) { fetch(owner, repo, number) }
     }
 
     private suspend fun fetch(owner: String, repo: String, number: Int): Discussion =
@@ -115,18 +131,29 @@ class DiscussionDetailViewModel : ViewModel() {
     }
 
     private fun loadComments(force: Boolean = false) {
-        if (loading) return
+        if (loading) {
+            // Do not drop the request (the post-comment reload vanished this way); the running
+            // fetch drains it when it finishes.
+            pendingRefresh = true
+            return
+        }
         pendingRefresh = false
         if (!force && _comments.value is LoadState.Ready) return
+        val gen = generation
+        val o = owner
+        val r = repo
+        val n = number
         loading = true
         _commentsRefreshing.value = force
+        _commentsError.value = null
         viewModelScope.launch {
-            if (!force) _comments.value = LoadState.Loading
+            if (!force && gen == generation) _comments.value = LoadState.Loading
             try {
-                val result = withContext(Dispatchers.IO) { Discussions.comments(owner, repo, number, 1) }
-                applyComments(result, replace = true)
+                val result = withContext(Dispatchers.IO) { Discussions.comments(o, r, n, 1) }
+                if (gen == generation) applyComments(result, replace = true)
             } catch (t: Throwable) {
-                _comments.value = LoadState.Failure(t.toUiText(), t)
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                if (gen == generation) _comments.value = LoadState.Failure(t.toUiText(), t)
             } finally {
                 _commentsRefreshing.value = false
                 loading = false
@@ -137,16 +164,25 @@ class DiscussionDetailViewModel : ViewModel() {
 
     fun loadMoreComments() {
         if (loading || !_commentsHasMore.value) return
+        val gen = generation
+        val o = owner
+        val r = repo
+        val n = number
+        val nextPage = page + 1
         loading = true
         _commentsLoadingMore.value = true
+        _commentsError.value = null
         viewModelScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    Discussions.comments(owner, repo, number, page + 1)
+                    Discussions.comments(o, r, n, nextPage)
                 }
-                applyComments(result, replace = false)
-            } catch (_: Throwable) {
-                // keep what is already on screen; pulling again retries
+                if (gen == generation) applyComments(result, replace = false)
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                // Keep what is already on screen, but say the page failed: swallowing it left
+                // no way to know the list is incomplete (the footer offers a retry).
+                if (gen == generation) _commentsError.value = t.toUiText()
             } finally {
                 _commentsLoadingMore.value = false
                 loading = false
@@ -162,7 +198,14 @@ class DiscussionDetailViewModel : ViewModel() {
         } else {
             page += 1
         }
-        accumulated.addAll(result.items)
+        // Offset paging over a list that shifts between requests repeats the boundary comment;
+        // without this the screen's key = { it.id } list crashes on the duplicate.
+        if (replace) {
+            accumulated.addAll(result.items.distinctBy { it.id })
+        } else {
+            val known = accumulated.mapTo(HashSet()) { it.id }
+            accumulated.addAll(result.items.filter { known.add(it.id) })
+        }
         _commentsHasMore.value = result.hasMore
         _comments.value = LoadState.Ready(accumulated.toList())
     }
@@ -172,19 +215,26 @@ class DiscussionDetailViewModel : ViewModel() {
      * database id; without a node id the mutation cannot run, so the message explains the failure.
      */
     fun markAnswer(comment: DiscussionComment, accepted: Boolean) {
+        if (answerBusy) return
         val info = _answer.value
         val nodeId = info?.nodeIdOf(comment.id)
         if (info == null || nodeId == null) {
             _message.value = WriteMessage(UiText.res(R.string.m3_discussion_answer_failed), error = true)
             return
         }
+        val gen = generation
+        answerBusy = true
         viewModelScope.launch {
             val result = runCatching { withContext(Dispatchers.IO) {
                 GitHubApi.setDiscussionAnswer(nodeId, accepted)
             } }
+            answerBusy = false
             result
                 .onSuccess {
-                    _answer.value = info.copy(answerCommentId = if (accepted) comment.id else null)
+                    // Write back onto the freshest answer state, not the tap-time snapshot.
+                    if (gen == generation) {
+                        _answer.value = _answer.value?.copy(answerCommentId = if (accepted) comment.id else null)
+                    }
                     _message.value = WriteMessage(
                         UiText.res(R.string.m3_write_updated_done), error = false,
                     )

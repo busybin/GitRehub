@@ -109,6 +109,11 @@ object AvatarVersions {
                 seen.remove(oldest)
                 lastChecked.remove(oldest)
                 lastForced.remove(oldest)
+                // Disk side too: the in-memory LRU alone let the etag prefs (and the
+                // revision map) grow one entry per avatar ever shown. Dropping the etag
+                // is safe — the revalidator relearns it next check without a false bump.
+                runCatching { prefs.edit().remove(oldest).apply() }
+                _revisions.update { current -> current - oldest }
             }
         }
     }

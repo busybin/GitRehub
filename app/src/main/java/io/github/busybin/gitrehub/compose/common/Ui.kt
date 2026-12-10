@@ -595,21 +595,6 @@ fun Hairline(modifier: Modifier = Modifier) {
     )
 }
 
-@Composable
-fun SectionSpacer(height: Dp = 12.dp) = Spacer(Modifier.height(height))
-
-@Composable
-fun RetryRow(onRetry: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        TextButton(onClick = onRetry) { Text(stringResource(R.string.m3_load_more_failed)) }
-    }
-}
-
 /**
  * Bar shown under the top bar while the device is offline.
  *
@@ -638,11 +623,6 @@ fun OfflineBanner(modifier: Modifier = Modifier) {
             Text(stringResource(R.string.m3_offline_banner), style = MaterialTheme.typography.labelLarge)
         }
     }
-}
-
-@Composable
-fun PrimaryAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Button(onClick = onClick, modifier = modifier) { Text(text) }
 }
 
 @Composable
@@ -711,9 +691,6 @@ fun formatBytes(bytes: Long): String = when {
     else -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024 * 1024))
 }
 
-/** Colour shown next to a repository's language, reusing the app's colours.json if loaded. */
-@Composable
-fun languageDot(color: Long?): Color =
     if (color != null && color != 0L) Color(color) else MaterialTheme.colorScheme.outline
 
 /**

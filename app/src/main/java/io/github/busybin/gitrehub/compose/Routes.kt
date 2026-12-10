@@ -82,11 +82,19 @@ object Routes {
         if (route.any { it <= ' ' }) return false
         val path = route.substringBefore('?')
         if (path.split('/').any { it.isEmpty() || it == "." || it == ".." }) return false
+        // Percent-encoded separators must not smuggle segment boundaries or dot segments past
+        // the checks above: navigation decodes them back into '/' or '..' after matching, and
+        // the decoded owner/repo would then be spliced into API paths unescaped.
+        val loweredPath = path.lowercase()
+        if (loweredPath.contains("%2f") || loweredPath.contains("%5c")) return false
+        if (path.split('/').any { it.lowercase().contains("%2e") }) return false
+        val loweredQuery = route.substringAfter('?', "").lowercase()
+        if (loweredQuery.contains("%2f") || loweredQuery.contains("%5c")) return false
         val first = path.substringBefore('/')
         return first in EXTERNAL_SIMPLE || first in EXTERNAL_PARAMETERISED
     }
 
-    fun repo(owner: String, name: String) = "repo/$owner/$name"
+    fun repo(owner: String, name: String) = "repo/${Uri.encode(owner)}/${Uri.encode(name)}"
 
     fun user(login: String) = "user/${Uri.encode(login)}"
 

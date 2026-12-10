@@ -1,6 +1,7 @@
 package io.github.busybin.gitrehub.core.translate
 
 import android.content.ContentValues
+import io.github.busybin.gitrehub.helper.Logger
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
@@ -31,16 +32,21 @@ class TranslationCache(context: Context) {
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 
-    fun get(key: String): String? = runCatching {
+    fun get(key: String): String? = try {
         helper.readableDatabase.rawQuery(
             "SELECT translated FROM translations WHERE key = ?", arrayOf(key),
         ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-    }.getOrNull()?.also { touch(listOf(key)) }
+    } catch (t: Throwable) {
+        // A corrupt/locked DB must not be indistinguishable from an empty cache: the pipeline
+        // would silently re-translate (and re-pay) on every open.
+        Logger.e("translation cache read failed", t)
+        null
+    }
 
     /** Batch read; missing keys are simply absent from the result. */
     fun getMany(keys: Collection<String>): Map<String, String> {
         if (keys.isEmpty()) return emptyMap()
-        return runCatching {
+        return try {
             val result = HashMap<String, String>(keys.size)
             keys.chunked(400).forEach { chunk ->
                 val placeholders = chunk.joinToString(",") { "?" }
@@ -52,11 +58,14 @@ class TranslationCache(context: Context) {
                 }
             }
             result
-        }.getOrDefault(emptyMap()).also { if (it.isNotEmpty()) touch(it.keys) }
+        } catch (t: Throwable) {
+            Logger.e("translation cache batch read failed", t)
+            emptyMap()
+        }
     }
 
     fun put(key: String, translated: String, engineSignature: String) {
-        runCatching {
+        try {
             val values = ContentValues().apply {
                 put("key", key)
                 put("translated", translated)
@@ -67,12 +76,14 @@ class TranslationCache(context: Context) {
             helper.writableDatabase.insertWithOnConflict(
                 "translations", null, values, SQLiteDatabase.CONFLICT_REPLACE,
             )
+        } catch (t: Throwable) {
+            Logger.e("translation cache write failed", t)
         }
     }
 
     fun putAll(entries: List<Triple<String, String, String>>) {
         if (entries.isEmpty()) return
-        runCatching {
+        try {
             val db = helper.writableDatabase
             db.beginTransaction()
             try {
@@ -92,21 +103,8 @@ class TranslationCache(context: Context) {
             } finally {
                 db.endTransaction()
             }
-        }
-    }
-
-    /** Marks [keys] as just used so trim() evicts by real recency, not insertion order. */
-    private fun touch(keys: Collection<String>) {
-        runCatching {
-            val db = helper.writableDatabase
-            val now = System.currentTimeMillis()
-            keys.chunked(400).forEach { chunk ->
-                val placeholders = chunk.joinToString(",") { "?" }
-                db.execSQL(
-                    "UPDATE translations SET used_at = ? WHERE key IN ($placeholders)",
-                    arrayOf<Any>(now) + chunk.toTypedArray(),
-                )
-            }
+        } catch (t: Throwable) {
+            Logger.e("translation cache batch write failed", t)
         }
     }
 
@@ -121,45 +119,34 @@ class TranslationCache(context: Context) {
             .use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
     }.getOrDefault(0)
 
-    /** Drops least recently used rows until [MAX_BYTES] is respected. */
+    /**
+     * Drops the oldest rows until [MAX_BYTES] is respected. "Oldest" is insertion time
+     * (`used_at` is set on write only — reads deliberately do not touch the row, so opening a
+     * cached README costs no write transaction); ties break by key so a bulk insert sharing
+     * one millisecond timestamp still makes progress every round.
+     */
     fun trim(maxBytes: Long = MAX_BYTES) {
-        runCatching {
-            val total = bytes()
-            if (total <= maxBytes) return
+        try {
             val db = helper.writableDatabase
-            // Delete the oldest 20% at a time: one big DELETE per navigation would show up as jank.
-            val target = total - (total - maxBytes).coerceAtLeast(maxBytes / 5)
-            db.execSQL(
-                """
-                DELETE FROM translations WHERE key IN (
-                    SELECT key FROM translations ORDER BY used_at ASC LIMIT (
-                        SELECT COUNT(*) FROM translations WHERE used_at < (
-                            SELECT used_at FROM translations ORDER BY used_at ASC
-                            LIMIT 1 OFFSET (SELECT COUNT(*) * 4 / 5 FROM translations)
-                        )
-                    )
-                )
-                """.trimIndent(),
-            )
-            // The chunk above is sized to land near the target; if rows recorded before the
-            // UTF-8 byte accounting still leave us over the cap, keep deleting oldest chunks
-            // (bounded) instead of wiping everything, this run's fresh entries included.
             var guard = 0
-            while (bytes() > maxBytes && guard < 10) {
+            while (bytes() > maxBytes && guard < 20) {
+                val total = count()
+                if (total == 0) break
+                // Delete the oldest fifth of rows at a time: one big DELETE per navigation
+                // would show up as jank.
+                val chunk = maxOf(1, total / 5)
                 db.execSQL(
                     """
                     DELETE FROM translations WHERE key IN (
-                        SELECT key FROM translations ORDER BY used_at ASC LIMIT (
-                            SELECT COUNT(*) FROM translations WHERE used_at < (
-                                SELECT used_at FROM translations ORDER BY used_at ASC
-                                LIMIT 1 OFFSET (SELECT COUNT(*) * 4 / 5 FROM translations)
-                            )
-                        )
+                        SELECT key FROM translations ORDER BY used_at ASC, key ASC LIMIT ?
                     )
                     """.trimIndent(),
+                    arrayOf<Any>(chunk),
                 )
                 guard++
             }
+        } catch (t: Throwable) {
+            Logger.e("translation cache trim failed", t)
         }
     }
 

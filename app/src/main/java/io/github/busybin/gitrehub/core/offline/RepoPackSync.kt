@@ -145,7 +145,7 @@ class RepoPackTaskQueue {
     private val items = ArrayList<RepoPackTask>()
 
     fun enqueue(task: RepoPackTask) {
-        val index = items.indexOfFirst { it.fullName == task.fullName }
+        val index = items.indexOfFirst { it.fullName.equals(task.fullName, ignoreCase = true) }
         if (index < 0) {
             items += task
             return
@@ -160,6 +160,11 @@ class RepoPackTaskQueue {
     fun snapshot(): List<RepoPackTask> = items.toList()
 
     fun poll(): RepoPackTask? = items.removeFirstOrNull()
+
+    /** Drops every waiting task for [fullName] (manual or automatic). */
+    fun removePack(fullName: String) {
+        items.removeAll { it.fullName.equals(fullName, ignoreCase = true) }
+    }
 
     /** Drops waiting automatic refreshes; manual taps stay queued. */
     fun removeAuto(): Boolean {
@@ -223,6 +228,12 @@ object RepoPackSyncer {
     /** Cap on packed issues: a repository with 5k issues would otherwise own the whole quota. */
     const val MAX_ISSUES = 1000
 
+    /**
+     * Byte budget for packed issue payloads (~chars of body+title). The count cap alone let
+     * 1000 long-bodied issues add tens of MB on top of the confirmed pack size.
+     */
+    private const val MAX_ISSUE_PAYLOAD = 20_000_000L
+
     /** Above this an archive costs more traffic than the per-file fallback it replaces. */
     private const val MAX_ARCHIVE_BYTES = 150L * 1024 * 1024
 
@@ -264,6 +275,41 @@ object RepoPackSyncer {
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
+    /**
+     * Packs the user deleted during this process run (lowercase "owner/repo"). A delete racing
+     * the automatic stale-check used to resurrect the pack: checked, deleted, then enqueued and
+     * fully re-downloaded. Automatic work consults this set; an explicit manual save clears it.
+     */
+    private val tombstones = mutableSetOf<String>()
+
+    private fun isTombstoned(fullName: String): Boolean =
+        synchronized(lock) { fullName.lowercase() in tombstones }
+
+    /**
+     * Bars automatic re-download of a just-deleted pack and drops its queued work. When the
+     * pack itself is running, that run is cancelled (its staging is aborted, never published).
+     */
+    fun tombstone(fullName: String) {
+        synchronized(lock) {
+            tombstones += fullName.lowercase()
+            queue.removePack(fullName)
+            _state.update { it.copy(queued = queue.snapshot()) }
+            if (_state.value.running?.fullName.equals(fullName, ignoreCase = true)) {
+                generation += 1
+                val previous = worker
+                previous?.cancel()
+                _state.update { it.copy(running = null, progress = null) }
+                val app = appContext
+                if (app != null && queue.snapshot().isNotEmpty()) {
+                    worker = scope.launch {
+                        previous?.join()
+                        drain(app)
+                    }
+                }
+            }
+        }
+    }
+
     /** Sizes for the dialog's switches; the tree and the issue count are fetched in parallel. */
     suspend fun estimate(owner: String, repo: String, branch: String?): Estimate =
         withContext(Dispatchers.IO) {
@@ -301,6 +347,9 @@ object RepoPackSyncer {
         val task = RepoPackTask(owner, repo, options, auto)
         val result: Enqueue
         synchronized(lock) {
+            // An explicit tap re-saves a deleted pack on purpose; automatic work must not clear
+            // the tombstone it is barred by.
+            if (!auto) tombstones.remove(task.fullName.lowercase())
             appContext = app
             val running = _state.value.running
             if (running?.fullName == task.fullName) {
@@ -425,7 +474,16 @@ object RepoPackSyncer {
             if (!RepoPackPrefs.isEnabled()) return@withContext
             RepoPacks.index(account).filter { it.autoSync }.take(limit).forEach { meta ->
                 if (isKnown(meta.fullName)) return@forEach
+                if (isTombstoned(meta.fullName)) return@forEach
                 if (runCatching { isStale(meta) }.getOrDefault(false)) {
+                    // Re-checked after the network round-trip: the pack may have been deleted
+                    // while isStale was in flight (or the account changed underneath), and
+                    // enqueueing now would resurrect a pack the user just removed.
+                    if (isTombstoned(meta.fullName) ||
+                        RepoPacks.get(account, meta.owner, meta.repo) == null
+                    ) {
+                        return@forEach
+                    }
                     enqueue(context, meta.owner, meta.repo, meta.options(), auto = true)
                 }
             }
@@ -442,8 +500,12 @@ object RepoPackSyncer {
             } ?: break
             var outcome: Outcome? = null
             try {
-                runTask(context, task)
-                outcome = Outcome(task.fullName, saved = true)
+                if (task.auto && isTombstoned(task.fullName)) {
+                    // Deleted while queued: skip it without an outcome (no fake "saved").
+                } else {
+                    runTask(context, task)
+                    outcome = Outcome(task.fullName, saved = true)
+                }
             } catch (cancelled: CancellationException) {
                 // cancelAll() already published the outcome; just let the coroutine die.
                 throw cancelled
@@ -509,15 +571,25 @@ object RepoPackSyncer {
             var skipped = 0
             if (options.includeSmall || options.includeLarge) {
                 val tree = GitHubApi.gitTree(owner, repo, head)
+                if (tree.truncated) {
+                    // GitHub capped the listing (100k+ entries): publishing would record this
+                    // headSha as synced while whole directories are missing, and isStale
+                    // would then never repair it. Fail the round instead.
+                    throw IOException("Repository tree was truncated by GitHub; pack would be incomplete")
+                }
                 val (candidates, _, _) = RepoPackRules.textFiles(
                     tree, options.includeSmall, options.includeLarge,
                 )
                 skipped += tree.tree.count { it.type == "blob" } - candidates.size
                 val selection = RepoPackRules.select(candidates, RepoPacks.MAX_REPO_BYTES)
                 skipped += selection.skipped
-                val planned = selection.files.map { entry ->
+                val plannedRaw = selection.files.map { entry ->
                     RepoPackFile(path = entry.path, size = entry.size, sha = entry.sha.orEmpty())
                 }
+                // Backslash spellings collapse onto one staging path (safePath maps '\' to
+                // '/'): keep the first so two entries never silently overwrite each other.
+                val planned = plannedRaw.distinctBy { RepoPacks.safePath(it.path) }
+                skipped += plannedRaw.size - planned.size
                 report(task, Phase.CODE, 0, planned.size, 0)
 
                 // A published pack of the same branch/options can keep every file whose blob did
@@ -536,7 +608,13 @@ object RepoPackSyncer {
                     RepoPacks.prepare(context, meta)
                     // One archive request beats hundreds of blob calls. When it is not usable
                     // (blocked codeload, oversized archive, broken zip) fall back to the old path.
-                    val fromArchive = if (planned.size >= MIN_FILES_FOR_ARCHIVE) try {
+                    // Pre-check by planned text bytes: the archive (binaries included) is at
+                    // least this big, so past the cap the attempt would only burn up to
+                    // MAX_ARCHIVE_BYTES of traffic before aborting into the blob path.
+                    val plannedBytes = planned.sumOf { it.size }
+                    val fromArchive = if (
+                        planned.size >= MIN_FILES_FOR_ARCHIVE && plannedBytes <= MAX_ARCHIVE_BYTES
+                    ) try {
                         extractArchive(context, meta, task, owner, repo, head, planned)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -555,6 +633,7 @@ object RepoPackSyncer {
                         val fetched = fetchBlobs(context, meta, task, account, owner, repo, planned)
                         files = fetched.first
                         bytes = fetched.second
+                        skipped += planned.size - files.size
                     }
                 }
             }
@@ -718,8 +797,21 @@ object RepoPackSyncer {
                     requireSameAccount(account)
                     // Raw bytes, stored verbatim: a lossy UTF-8 round-trip corrupted
                     // non-UTF-8 text blobs (and inflated their size up to ~3x).
-                    val data = fetchBlobBytes(owner, repo, file.sha)
-                    if (data.isEmpty()) throw IOException("Empty blob for ${file.path}")
+                    val data = try {
+                        fetchBlobBytes(owner, repo, file.sha)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: IOException) {
+                        // One corrupt/truncated blob must not abort the whole pack (the zip
+                        // path merely skips such entries); the caller counts it as skipped
+                        // from planned.size - packed.size.
+                        return@withPermit
+                    }
+                    if (!blobShaMatches(file.sha, data)) {
+                        // Torn or wrong bytes under this sha would be inherited forever by
+                        // the incremental path; skip instead of publishing them.
+                        return@withPermit
+                    }
                     if (!RepoPacks.writeBytes(context, meta, file.path, data)) {
                         throw IOException("Unsafe path in offline pack: ${file.path}")
                     }
@@ -733,6 +825,16 @@ object RepoPackSyncer {
         packed.sortedBy { it.path } to bytes.get()
     }
 
+    /** Git-blob SHA1 check: "blob <len>\0<bytes>" must hash to the tree's sha. */
+    private fun blobShaMatches(expectedSha: String, data: ByteArray): Boolean {
+        if (expectedSha.isBlank()) return true
+        val digest = java.security.MessageDigest.getInstance("SHA-1")
+        digest.update("blob ${data.size}\u0000".toByteArray(Charsets.UTF_8))
+        digest.update(data)
+        val hex = digest.digest().joinToString("") { "%02x".format(it) }
+        return hex.equals(expectedSha, ignoreCase = true)
+    }
+
     /** Pages through `state=all` (issues and PRs together), capped by [MAX_ISSUES]. */
     private suspend fun fetchIssues(
         task: RepoPackTask,
@@ -743,8 +845,9 @@ object RepoPackSyncer {
     ): List<Issue> {
         val collected = ArrayList<Issue>()
         val expected = issueCount(owner, repo).coerceAtMost(MAX_ISSUES)
+        var payloadChars = 0L
         var page = 1
-        while (collected.size < MAX_ISSUES) {
+        while (collected.size < MAX_ISSUES && payloadChars < MAX_ISSUE_PAYLOAD) {
             currentCoroutineContext().ensureActive()
             requireSameAccount(account)
             report(task, Phase.ISSUES, collected.size, expected, bytes)
@@ -756,6 +859,9 @@ object RepoPackSyncer {
                 page = page,
             )
             if (response.value.isEmpty()) break
+            payloadChars += response.value.sumOf { issue ->
+                (issue.body?.length ?: 0) + (issue.title?.length ?: 0) + 512L
+            }
             collected += response.value
             if (response.links.next == null) break
             page += 1

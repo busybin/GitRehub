@@ -3,8 +3,11 @@ package io.github.busybin.gitrehub.compose.data
 import io.github.busybin.gitrehub.BuildConfig
 import io.github.busybin.gitrehub.R
 import io.github.busybin.gitrehub.compose.common.UiText
+import io.github.busybin.gitrehub.compose.common.UpdateInstaller
 import io.github.busybin.gitrehub.helper.PrefHelper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -71,30 +74,65 @@ object UpdateChecker {
 
     /** Runs one check; `currentVersion` is `BuildConfig.VERSION_CODE`. */
     suspend fun check(currentVersion: Int): Result = withContext(Dispatchers.IO) {
-        fetchOnce(currentVersion) ?: run {
+        val job = currentCoroutineContext()[Job]
+        fetchOnce(currentVersion, job) ?: run {
             // Retry transient failures only; never an HTTP status the server already answered.
             delay(1200)
-            fetchOnce(currentVersion)
+            fetchOnce(currentVersion, job)
         } ?: Result.Failed(UiText.res(R.string.m3_update_check_failed))
     }
 
+    /**
+     * Last answered (ETag, body) pair, persisted so repeat checks can negotiate: GitHub
+     * answers 304 to an unchanged `releases/latest`, which does not burn the anonymous
+     * rate-limit budget the way a full re-download of the release JSON does. The cached
+     * body is re-classified on a 304, so version comparison always uses the current build.
+     */
+    private const val CACHE_KEY = "m3_update_http_cache"
+    private const val CACHE_MAX_BODY = 512_000
+
+    private fun readCache(): Pair<String, String>? {
+        val raw = PrefHelper.getString(CACHE_KEY) ?: return null
+        val cut = raw.indexOf('\n')
+        if (cut <= 0) return null
+        return raw.substring(0, cut) to raw.substring(cut + 1)
+    }
+
+    private fun writeCache(etag: String, body: String) {
+        if (body.length > CACHE_MAX_BODY) return
+        runCatching { PrefHelper.putAny(CACHE_KEY, etag + "\n" + body) }
+    }
+
     /** Null means the failure is worth retrying; otherwise this is the final result. */
-    private fun fetchOnce(currentVersion: Int): Result? {
-        val request = Request.Builder()
+    private fun fetchOnce(currentVersion: Int, job: Job?): Result? {
+        val cached = readCache()
+        val builder = Request.Builder()
             .url(API)
             .header("Accept", "application/vnd.github+json")
             // GitHub rejects requests without a User-Agent.
             .header("User-Agent", "GitRehub/${BuildConfig.VERSION_NAME}")
-            .build()
+        if (cached != null) builder.header("If-None-Match", cached.first)
+        val call = client.newCall(builder.build())
+        // Leaving the screen cancels the coroutine; without this the synchronous execute
+        // ran on to its 15s timeout (times two with the retry).
+        val registration = job?.invokeOnCompletion { call.cancel() }
         return try {
-            client.newCall(request).execute().use { response ->
+            call.execute().use { response ->
                 when {
+                    // Unchanged since the cached answer: classify that body afresh.
+                    response.code == 304 ->
+                        cached?.let { classify(it.second, currentVersion) } ?: Result.UpToDate
                     // 404 = no release (or no repo) yet, which for the user means "nothing to update".
                     response.code == 404 -> Result.UpToDate
                     response.code == 403 -> Result.Failed(UiText.res(R.string.m3_update_rate_limited))
                     !response.isSuccessful ->
                         Result.Failed(UiText.res(R.string.m3_update_http_error, response.code))
-                    else -> classify(response.body?.string(), currentVersion)
+                    else -> {
+                        val body = response.body?.string()
+                        val etag = response.header("ETag")
+                        if (etag != null && body != null) writeCache(etag, body)
+                        classify(body, currentVersion)
+                    }
                 }
             }
         } catch (e: UnknownHostException) {
@@ -103,6 +141,8 @@ object UpdateChecker {
             null
         } catch (e: IOException) {
             null
+        } finally {
+            registration?.dispose()
         }
     }
 
@@ -155,12 +195,8 @@ object UpdateChecker {
             ?: candidates.singleOrNull()?.second
     }
 
-    /** True only for https URLs on GitHub's own download hosts (same rule as the installer). */
-    private fun isAllowedUpdateUrl(url: String): Boolean = runCatching {
-        val uri = URI.create(url)
-        uri.scheme.equals("https", ignoreCase = true) &&
-            uri.host?.lowercase() in setOf("github.com", "objects.githubusercontent.com")
-    }.getOrDefault(false)
+    /** True only for https URLs on GitHub's own download hosts (single source: the installer). */
+    private fun isAllowedUpdateUrl(url: String): Boolean = UpdateInstaller.isAllowedUpdateUrl(url)
 
     /** `V12` / `v12` / `12` to 12; null when unparsable (= failure, not "update available"). */
     fun versionFromTag(tag: String): Int? =

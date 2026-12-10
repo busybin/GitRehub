@@ -488,8 +488,8 @@ fun SettingsScreen() {
                             ).show()
                         }
                     }
-                    var pendingImport by remember { mutableStateOf<String?>(null) }
-                    var pendingImportCount by remember { mutableIntStateOf(0) }
+                    var pendingImport by rememberSaveable { mutableStateOf<String?>(null) }
+                    var pendingImportCount by rememberSaveable { mutableIntStateOf(0) }
                     val importLauncher = rememberLauncherForActivityResult(
                         ActivityResultContracts.OpenDocument()
                     ) { uri ->
@@ -616,10 +616,15 @@ private fun UpdateRow() {
     val consent by UpdatePrefs.consent.collectAsStateWithLifecycle()
     val auto = consent == UpdateConsent.ALLOWED
 
+    var checking by remember { mutableStateOf(false) }
+
     fun checkNow() {
+        if (checking) return
+        checking = true
         scope.launch {
             result = runCatching { UpdateChecker.check(BuildConfig.VERSION_CODE) }.getOrNull()
                 ?: UpdateChecker.Result.Failed(UiText.res(R.string.m3_update_check_failed))
+            checking = false
         }
     }
 

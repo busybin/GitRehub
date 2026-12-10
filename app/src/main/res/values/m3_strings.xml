@@ -171,7 +171,6 @@
     <string name="m3_feed_all_filtered">Everything on this page was filtered out</string>
     <string name="m3_feed_all_filtered_hint">Tap the funnel in the top bar to adjust or clear the filters, or use \"Show all\" above</string>
     <string name="m3_mark_all_read">Mark all as read</string>
-    <string name="m3_read_pill">Read</string>
 
     <!-- event verbs -->
     <string name="m3_verb_new">new activity</string>
@@ -276,7 +275,6 @@
     <string name="m3_no_tags">No tags</string>
     <string name="m3_protected">Protected</string>
     <string name="m3_default_pill">Default</string>
-    <string name="m3_default_branch">Default branch</string>
     <string name="m3_dir_empty">This directory is empty</string>
     <string name="m3_symlink">Link</string>
     <string name="m3_browser">Browser</string>
@@ -985,7 +983,6 @@ GitHub has no push channel for third-party clients, so this is real polling: the
     <string name="m3_code_search">Search code</string>
     <string name="m3_code_search_hint">Search words in this repository</string>
     <string name="m3_code_search_empty">No code matches.</string>
-    <string name="m3_search_action">Search</string>
     <string name="m3_repo_edit">Edit repository</string>
     <string name="m3_repo_edit_saved">Repository updated</string>
     <string name="m3_repo_description">Description</string>
@@ -1122,11 +1119,8 @@ GitHub has no push channel for third-party clients, so this is real polling: the
     <string name="m3_pack_saved">Saved %1$s · %2$s</string>
     <string name="m3_pack_stats">%1$d files · %2$d issues</string>
     <string name="m3_pack_skipped">%1$d files skipped (binary or over 2 MB)</string>
-    <string name="m3_pack_include_code">Also save source code</string>
-    <string name="m3_pack_include_code_hint">Text files only, up to 2 MB each.</string>
     <string name="m3_pack_estimating">Calculating size…</string>
     <string name="m3_pack_estimate">About %1$s · %2$d files</string>
-    <string name="m3_pack_estimate_failed">Could not measure the tree.</string>
     <string name="m3_pack_start">Save now</string>
     <string name="m3_pack_update">Update</string>
     <string name="m3_pack_remove">Delete offline copy</string>
@@ -1246,6 +1240,8 @@ GitHub has no push channel for third-party clients, so this is real polling: the
     <string name="m3_translate_api_key">API key</string>
     <string name="m3_translate_api_key_desc">Stored encrypted on this device. Leave empty for a local server that needs no key.</string>
     <string name="m3_translate_key_save_failed">Could not save the API key securely. It may not be there after the app restarts; check the storage space and try again.</string>
+    <string name="m3_render_truncated">This document is very long, so only the first part is shown here. Open it on GitHub to read the rest.</string>
+    <string name="m3_diff_more_lines">…and %1$d more lines (open on GitHub for the full diff)</string>
     <string name="m3_translate_show_original_desc">Off shows only the translation. Keeping the original makes it easy to check terms and code.</string>
     <string name="m3_translate_cache">Translation cache</string>
     <string name="m3_translate_cache_desc">%1$s in %2$d paragraphs. Translations are reused across repositories.</string>
@@ -1255,7 +1251,6 @@ GitHub has no push channel for third-party clients, so this is real polling: the
     <string name="m3_translate_test">Test the service</string>
     <string name="m3_translate_test_ok">The service answered.</string>
     <string name="m3_translate_test_failed">Test failed: %1$s</string>
-    <string name="m3_translate_need_setup">Finish setting up translation first.</string>
     <string name="m3_translate_failed_title">Translation failed</string>
     <string name="m3_translate_failed_hint">Check the engine in Settings → README translation, and make sure the on-device model is downloaded.</string>
     <string name="m3_translate_needs_model">Download the on-device model first: Settings → README translation.</string>

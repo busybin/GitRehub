@@ -18,6 +18,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import io.github.busybin.gitrehub.R
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.busybin.gitrehub.compose.theme.LocalCodePalette
@@ -55,6 +57,7 @@ fun MarkdownText(
     val context = LocalContext.current
     val density = LocalDensity.current
     val palette = markdownPalette()
+    val truncatedNote = stringResource(R.string.m3_render_truncated)
     var preview by remember { mutableStateOf<String?>(null) }
     val anchorBridge = remember { AnchorBridge() }
     anchorBridge.handler = onAnchor
@@ -79,15 +82,16 @@ fun MarkdownText(
         AndroidView(
             factory = { textView },
             update = { view ->
-                if (!markdown.isNullOrBlank() && widthPx > 0 && rendered.needs(markdown, widthPx)) {
-                    rendered.record(markdown, widthPx)
+                if (!markdown.isNullOrBlank() && widthPx > 0 && rendered.needs(markdown, widthPx, palette, textSizeSp, baseUrl, linkBaseUrl, repo)) {
+                    rendered.record(markdown, widthPx, palette, textSizeSp, baseUrl, linkBaseUrl, repo)
+                    view.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
                     val sections = ArrayList<OutlineSection>()
                     // Malformed Markdown must not take down the whole block: HtmlText already
                     // guards its renderer the same way.
                     runCatching {
                         MarkDownProvider.setMdText(
                             view,
-                            ReferenceLinks.expand(markdown, repo),
+                            ReferenceLinks.expand(capForRender(markdown, truncatedNote), repo),
                             widthPx,
                             palette,
                             baseUrl,
@@ -130,6 +134,7 @@ fun HtmlText(
     val context = LocalContext.current
     val density = LocalDensity.current
     val palette = markdownPalette()
+    val truncatedNote = stringResource(R.string.m3_render_truncated)
     var preview by remember { mutableStateOf<String?>(null) }
     val anchorBridge = remember { AnchorBridge() }
     anchorBridge.handler = onAnchor
@@ -153,13 +158,14 @@ fun HtmlText(
         AndroidView(
             factory = { textView },
             update = { view ->
-                if (!html.isNullOrBlank() && widthPx > 0 && rendered.needs(html, widthPx)) {
-                    rendered.record(html, widthPx)
+                if (!html.isNullOrBlank() && widthPx > 0 && rendered.needs(html, widthPx, palette, textSizeSp, baseUrl, linkBaseUrl, null)) {
+                    rendered.record(html, widthPx, palette, textSizeSp, baseUrl, linkBaseUrl, null)
+                    view.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
                     val sections = ArrayList<OutlineSection>()
                     runCatching {
                         HtmlHelper.htmlIntoTextView(
                             view,
-                            html,
+                            capForRender(html, truncatedNote),
                             widthPx,
                             palette,
                             baseUrl,
@@ -239,8 +245,6 @@ private fun markdownPalette(): MarkdownPalette {
     }
 }
 
-/** Single-line "strip the markup" rendering, for list rows. */
-fun stripMarkdown(markdown: String?): String =
     if (markdown.isNullOrBlank()) "" else MarkDownProvider.stripMdText(markdown)
 
 /**
@@ -294,17 +298,64 @@ private fun lineTopOf(view: TextView, offset: Int): Int? {
     return layout.getLineTop(layout.getLineForOffset(offset))
 }
 
-/** Remember which content and width were last rendered, to avoid re-injecting the HTML on every recomposition (which reloads images). */
+/**
+ * Remember which content was last rendered, to avoid re-injecting the HTML on every
+ * recomposition (which reloads images). The key is the full input set baked into the spans:
+ * palette colours and the base URLs change image/link resolution, so omitting them left the
+ * old theme's colours on screen after a theme or font-size switch.
+ */
 private class RenderedMark {
     private var html: String? = null
     private var width: Int = 0
+    private var palette: MarkdownPalette? = null
+    private var textSizeSp: Float = 0f
+    private var baseUrl: String? = null
+    private var linkBaseUrl: String? = null
+    private var repo: String? = null
 
-    fun needs(content: String, widthPx: Int): Boolean = html != content || width != widthPx
+    fun needs(
+        content: String,
+        widthPx: Int,
+        palette: MarkdownPalette,
+        textSizeSp: Float,
+        baseUrl: String?,
+        linkBaseUrl: String?,
+        repo: String?,
+    ): Boolean = html != content || width != widthPx || this.palette != palette ||
+        this.textSizeSp != textSizeSp || this.baseUrl != baseUrl ||
+        this.linkBaseUrl != linkBaseUrl || this.repo != repo
 
-    fun record(content: String, widthPx: Int) {
+    fun record(
+        content: String,
+        widthPx: Int,
+        palette: MarkdownPalette,
+        textSizeSp: Float,
+        baseUrl: String?,
+        linkBaseUrl: String?,
+        repo: String?,
+    ) {
         html = content
         width = widthPx
+        this.palette = palette
+        this.textSizeSp = textSizeSp
+        this.baseUrl = baseUrl
+        this.linkBaseUrl = linkBaseUrl
+        this.repo = repo
     }
+}
+
+/**
+ * Upper bound on what the synchronous main-thread parse will chew on. Moving the whole
+ * commonmark/HtmlSpanner pipeline off the main thread needs a TextView-less entry point the
+ * legacy renderer does not have; until that exists, pathological documents (megabyte READMEs)
+ * degrade to a truncated render with a visible note instead of freezing the UI for seconds.
+ */
+private const val MAX_RENDER_CHARS = 512_000
+
+private fun capForRender(source: String, note: String): String {
+    if (source.length <= MAX_RENDER_CHARS) return source
+    val cut = source.lastIndexOf("\n\n", MAX_RENDER_CHARS).takeIf { it > 0 } ?: MAX_RENDER_CHARS
+    return source.substring(0, cut) + "\n\n---\n\n" + note
 }
 
 /**

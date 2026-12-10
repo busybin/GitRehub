@@ -20,6 +20,9 @@ object PrintSupport {
 
     private var keepAlive: WebView? = null
 
+    /** How long a WebView is kept after its print job is handed to the system service. */
+    private const val RELEASE_DELAY_MS = 60_000L
+
     fun printMarkdown(context: Context, title: String, markdown: String) {
         val body = runCatching { MarkDownProvider.markdownToHtml(markdown) }
             .getOrElse { "<pre>" + markdown.replace("<", "&lt;") + "</pre>" }
@@ -36,7 +39,10 @@ object PrintSupport {
             </style></head><body>$body</body></html>
         """.trimIndent()
 
-        val web = WebView(context).apply {
+        // Application context: a WebView built on the caller's Activity pins that Activity for
+        // as long as it lives (and rotations leaked one per print).
+        val appCtx = context.applicationContext
+        val web = WebView(appCtx).apply {
             webViewClient = object : WebViewClient() {
                 /**
                  * Printing untrusted markdown must not fetch attacker subresources: tapping
@@ -54,16 +60,29 @@ object PrintSupport {
                 }
 
                 override fun onPageFinished(view: WebView, url: String?) {
-                    val manager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+                    val manager = appCtx.getSystemService(Context.PRINT_SERVICE) as? PrintManager
                     if (manager != null) {
                         val adapter = view.createPrintDocumentAdapter(title.ifBlank { "GitRehub" })
-                        runCatching { manager.print(title.ifBlank { "GitRehub" }, adapter, null) }
+                        val submitted = runCatching {
+                            manager.print(title.ifBlank { "GitRehub" }, adapter, null)
+                        }.isSuccess
+                        if (submitted) {
+                            // The adapter renders from this WebView while the system spools the
+                            // job; releasing it a minute later is far past spool time and frees
+                            // the renderer without racing the print service.
+                            view.postDelayed({
+                                if (keepAlive === view) keepAlive = null
+                                runCatching { view.destroy() }
+                            }, RELEASE_DELAY_MS)
+                        }
                     }
                 }
             }
             loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
         }
-        keepAlive?.destroy()
+        // Not destroyed now: the previous job may still be spooling from that WebView, and the
+        // immediate destroy used to blank it. It schedules its own release on the same timer.
+        keepAlive?.let { old -> old.postDelayed({ runCatching { old.destroy() } }, RELEASE_DELAY_MS) }
         keepAlive = web
     }
 }

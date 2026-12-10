@@ -53,10 +53,14 @@ class ProfileViewModel : ViewModel() {
     private val _saveResult = MutableStateFlow<ProfileSaveResult?>(null)
     val saveResult: StateFlow<ProfileSaveResult?> = _saveResult.asStateFlow()
 
+    /** Bumped per [load]/[save] cycle; an account switch mid-flight drops late writes. */
+    private var generation = 0
+
     fun load() {
-        viewModelScope.launchLoad({ _state.value = it }) {
+        val gen = ++generation
+        viewModelScope.launchLoad({ if (gen == generation) _state.value = it }) {
             val user = Session.remoteUser()
-            _canEdit.value = Session.canEditProfile
+            if (gen == generation) _canEdit.value = Session.canEditProfile
             user
         }
     }
@@ -67,6 +71,7 @@ class ProfileViewModel : ViewModel() {
      */
     fun save(edit: ProfileEdit) {
         if (_saving.value) return
+        val gen = ++generation
         _saving.value = true
         viewModelScope.launch {
             val result = runCatching {
@@ -79,7 +84,7 @@ class ProfileViewModel : ViewModel() {
                 failure?.error?.status == 403 || failure?.error?.status == 404 -> ProfileSaveResult.DENIED
                 else -> ProfileSaveResult.FAILED
             }
-            if (outcome == ProfileSaveResult.SAVED && response != null) {
+            if (outcome == ProfileSaveResult.SAVED && response != null && gen == generation) {
                 val stored = withContext(Dispatchers.IO) {
                     Session.storeRemoteUser(response.value, response.scopes)
                 }
@@ -87,7 +92,7 @@ class ProfileViewModel : ViewModel() {
                 _canEdit.value = Session.canEditProfile
             }
             _saving.value = false
-            _saveResult.value = outcome
+            if (gen == generation) _saveResult.value = outcome
         }
     }
 

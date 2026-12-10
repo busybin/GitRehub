@@ -24,10 +24,14 @@ class CommitDetailViewModel : ViewModel() {
 
     private var key: String = ""
 
+    /** Bumped per load; a superseded commit's late answer is dropped. */
+    private var generation = 0
+
     fun load(owner: String, repo: String, sha: String, force: Boolean = false) {
         val newKey = "$owner/$repo@$sha"
         if (!force && key == newKey && _state.value is LoadState.Ready) return
         key = newKey
-        viewModelScope.launchLoad({ _state.value = it }) { GitHubApi.commit(owner, repo, sha) }
+        val gen = ++generation
+        viewModelScope.launchLoad({ if (gen == generation) _state.value = it }) { GitHubApi.commit(owner, repo, sha) }
     }
 }

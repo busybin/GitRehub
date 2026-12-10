@@ -170,7 +170,6 @@
     <string name="m3_feed_all_filtered">Todo lo de esta página se ha filtrado</string>
     <string name="m3_feed_all_filtered_hint">Toca el embudo de la barra superior para ajustar o borrar los filtros, o usa \"Mostrar todo\" de arriba</string>
     <string name="m3_mark_all_read">Marcar todo como leído</string>
-    <string name="m3_read_pill">Leído</string>
 
     <!-- event verbs -->
     <string name="m3_verb_new">actividad nueva</string>
@@ -275,7 +274,6 @@
     <string name="m3_no_tags">No hay etiquetas</string>
     <string name="m3_protected">Protegida</string>
     <string name="m3_default_pill">Predeterminada</string>
-    <string name="m3_default_branch">Rama predeterminada</string>
     <string name="m3_dir_empty">Este directorio está vacío</string>
     <string name="m3_symlink">Enlace</string>
     <string name="m3_browser">Navegador</string>
@@ -976,7 +974,6 @@ GitHub no tiene canal de notificaciones push para los clientes de terceros, así
     <string name="m3_code_search">Buscar código</string>
     <string name="m3_code_search_hint">Buscar palabras en este repositorio</string>
     <string name="m3_code_search_empty">Ningún código coincide.</string>
-    <string name="m3_search_action">Buscar</string>
     <string name="m3_repo_edit">Editar repositorio</string>
     <string name="m3_repo_edit_saved">Repositorio actualizado</string>
     <string name="m3_repo_description">Descripción</string>
@@ -1105,11 +1102,8 @@ GitHub no tiene canal de notificaciones push para los clientes de terceros, así
     <string name="m3_pack_saved">Guardado %1$s · %2$s</string>
     <string name="m3_pack_stats">%1$d archivos · %2$d incidencias</string>
     <string name="m3_pack_skipped">%1$d archivos omitidos (binarios o de más de 2 MB)</string>
-    <string name="m3_pack_include_code">Guardar también el código</string>
-    <string name="m3_pack_include_code_hint">Solo archivos de texto, hasta 2 MB cada uno.</string>
     <string name="m3_pack_estimating">Calculando el tamaño…</string>
     <string name="m3_pack_estimate">Unos %1$s · %2$d archivos</string>
-    <string name="m3_pack_estimate_failed">No se pudo medir el árbol.</string>
     <string name="m3_pack_start">Guardar ahora</string>
     <string name="m3_pack_update">Actualizar</string>
     <string name="m3_pack_remove">Borrar copia sin conexión</string>
@@ -1229,6 +1223,8 @@ GitHub no tiene canal de notificaciones push para los clientes de terceros, así
     <string name="m3_translate_api_key">Clave de API</string>
     <string name="m3_translate_api_key_desc">Se guarda cifrada en este dispositivo. Déjala vacía para un servidor local sin clave.</string>
     <string name="m3_translate_key_save_failed">No se pudo guardar la clave de API de forma segura. Puede que no esté tras reiniciar la app; revisa el espacio y vuelve a intentarlo.</string>
+    <string name="m3_render_truncated">Este documento es muy largo, así que solo se muestra el principio. Ábrelo en GitHub para leer el resto.</string>
+    <string name="m3_diff_more_lines">…y %1$d líneas más (ver el diff completo en GitHub)</string>
     <string name="m3_translate_show_original_desc">Desactivado muestra solo la traducción. Mantener el original facilita comprobar términos y código.</string>
     <string name="m3_translate_cache">Caché de traducción</string>
     <string name="m3_translate_cache_desc">%1$s en %2$d párrafos. Las traducciones se reutilizan entre repositorios.</string>
@@ -1238,7 +1234,6 @@ GitHub no tiene canal de notificaciones push para los clientes de terceros, así
     <string name="m3_translate_test">Probar el servicio</string>
     <string name="m3_translate_test_ok">El servicio respondió.</string>
     <string name="m3_translate_test_failed">La prueba falló: %1$s</string>
-    <string name="m3_translate_need_setup">Configura la traducción primero.</string>
 
     <string name="m3_translate_failed_title">Error de traducción</string>
     <string name="m3_translate_failed_hint">Revisa el motor en Ajustes → Traducción de README y confirma que el modelo local esté descargado.</string>

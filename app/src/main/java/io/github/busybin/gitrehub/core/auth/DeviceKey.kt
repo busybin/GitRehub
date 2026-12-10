@@ -53,8 +53,24 @@ internal interface DeviceKey {
  * pasted in again. Sharing one alias would couple those fates for no benefit.
  */
 internal class KeystoreDeviceKey(private val alias: String) : DeviceKey {
+    /**
+     * The resolved key, cached after first use: without this every wrap/unwrap crossed into
+     * the keystore process and ran a probe encryption. If the key is invalidated later
+     * (lock-screen change mid-process) cipher init fails and callers fall back gracefully;
+     * the rebuild path still runs, serialized, on the next process start.
+     */
+    @Volatile
+    private var cachedKey: SecretKey? = null
 
     override fun key(): SecretKey {
+        cachedKey?.let { return it }
+        return synchronized(this) {
+            cachedKey?.let { return it }
+            resolveKey().also { cachedKey = it }
+        }
+    }
+
+    private fun resolveKey(): SecretKey {
         val store = KeyStore.getInstance(PROVIDER).apply { load(null) }
         val existing = (store.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.secretKey
         if (existing != null) {

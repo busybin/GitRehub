@@ -29,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import io.github.busybin.gitrehub.R
 import io.github.busybin.gitrehub.core.notify.DownloadIds
+import io.github.busybin.gitrehub.provider.scheme.LinkParserHelper
 import io.github.busybin.gitrehub.core.notify.DownloadNotifications
 import io.github.busybin.gitrehub.helper.PrefGetter
 import java.io.File
@@ -55,8 +56,13 @@ object Downloader {
         "$API/repos/$owner/$repo/zipball/${Uri.encode(ref)}"
 
     /** Whether [url] is the release-asset endpoint, which returns JSON metadata unless we ask for the bytes. */
-    private fun isAssetApi(url: String): Boolean =
-        url.startsWith("$API/repos/") && url.contains("/releases/assets/")
+    private fun isAssetApi(url: String): Boolean {
+        // Host-exact like the token gate: a prefix match would add the octet-stream Accept
+        // header for look-alike hosts (api.github.com.evil.test).
+        if (!LinkParserHelper.isTokenHost(url)) return false
+        val path = runCatching { Uri.parse(url).path.orEmpty() }.getOrDefault("")
+        return path.startsWith("/repos/") && path.contains("/releases/assets/")
+    }
 
     /** Target file in the Downloads dir; on Android 10+ only used to check existence and best-effort delete. */
     private fun targetFile(context: Context, name: String): File =
@@ -173,7 +179,10 @@ object Downloader {
         // Only our own API URLs need the token (private repositories answer the public CDN URLs
         // with 404). Never attach it to a caller-supplied browser/CDN URL: DownloadManager resends
         // custom headers across redirects and stores them in the system downloads database.
-        if (url.startsWith(API)) {
+        // Exact-host check, never a string prefix: "https://api.github.com@evil/" or
+        // "https://api.github.com.evil/" both start with the API prefix while the token
+        // would actually go to the attacker's host (and DownloadManager persists headers).
+        if (LinkParserHelper.isTokenHost(url)) {
             PrefGetter.token?.takeIf { it.isNotBlank() }?.let { token ->
                 request.addRequestHeader("Authorization", "Bearer $token")
             }

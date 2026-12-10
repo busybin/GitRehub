@@ -2,6 +2,7 @@ package io.github.busybin.gitrehub.compose.data
 
 import android.util.Base64
 import io.github.busybin.gitrehub.core.model.CodeEntry
+import io.github.busybin.gitrehub.core.net.ApiException
 import io.github.busybin.gitrehub.core.net.GitHubApi
 import io.github.busybin.gitrehub.core.net.GitHubClient
 import kotlinx.serialization.builtins.ListSerializer
@@ -29,9 +30,11 @@ object RepoContent {
     ): List<CodeEntry> {
         val body = GitHubApi.contents(owner, repo, path, ref).body
         if (!body.trimStart().startsWith("[")) return emptyList()
+        // An undecodable array is a parse failure, not an empty directory: surface it as
+        // PARSE_ERROR_STATUS (-1) so the screen shows an error instead of "nothing here".
         val entries = runCatching {
             GitHubClient.json.decodeFromString(ListSerializer(CodeEntry.serializer()), body)
-        }.getOrNull().orEmpty()
+        }.getOrElse { throw ApiException(GitHubClient.PARSE_ERROR_STATUS, "Could not read the listing: ${it.message}") }
         return entries.sortedWith(compareBy({ !it.isDir }, { it.name?.lowercase().orEmpty() }))
     }
 
@@ -44,9 +47,11 @@ object RepoContent {
     ): CodeEntry? {
         val body = GitHubApi.contents(owner, repo, path, ref).body
         if (body.trimStart().startsWith("[")) return null
+        // Decode failure must not masquerade as "this path is a directory" (null): the file
+        // viewer would present it as a binary file. Surface it as a parse error instead.
         return runCatching {
             GitHubClient.json.decodeFromString(CodeEntry.serializer(), body)
-        }.getOrNull()
+        }.getOrElse { throw ApiException(GitHubClient.PARSE_ERROR_STATUS, "Could not read the file entry: ${it.message}") }
     }
 
     /**

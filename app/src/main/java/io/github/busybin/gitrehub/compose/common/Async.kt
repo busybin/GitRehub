@@ -18,6 +18,8 @@ fun <T> CoroutineScope.launchLoad(
         try {
             val value = withContext(Dispatchers.IO) { block() }
             setState(LoadState.Ready(value))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (t: Throwable) {
             setState(LoadState.Failure(t.toUiText(), t))
         }

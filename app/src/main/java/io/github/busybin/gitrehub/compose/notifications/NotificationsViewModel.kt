@@ -12,6 +12,8 @@ import io.github.busybin.gitrehub.compose.common.UiText
 import io.github.busybin.gitrehub.core.model.Notification
 import io.github.busybin.gitrehub.core.net.ApiResponse
 import io.github.busybin.gitrehub.core.net.GitHubApi
+import io.github.busybin.gitrehub.core.net.GitHubApi.NOTIFICATIONS_PAGE_SIZE
+import io.github.busybin.gitrehub.core.net.hasMore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -41,7 +43,7 @@ class NotificationsViewModel : PagedViewModel<Notification>() {
      * read here, without touching the subscription.
      */
     override suspend fun fetch(page: Int): PageResult<Notification> {
-        val response = GitHubApi.notifications(all = true)
+        val response = GitHubApi.notifications(all = true, page = page)
         val matched = response.value.filter { NotificationRules.matches(it) }
         val unread = matched.filter { it.unread }
         // Only a thread whose PATCH actually succeeded may be shown as read. A failed rule match
@@ -63,17 +65,16 @@ class NotificationsViewModel : PagedViewModel<Notification>() {
             results.forEachIndexed { index, ok -> if (ok) archived += unread[index].id }
         }
         val items = response.value.map { if (it.id in archived) it.copy(unread = false) else it }
-        return toPage(ApiResponse(items, response.links, response.scopes))
+        return toPage(ApiResponse(items, response.links, response.scopes), page)
     }
 
     override suspend fun fetchCached(page: Int): PageResult<Notification>? =
-        runCatching { GitHubApi.notifications(all = true, cacheOnly = true) }
+        runCatching { GitHubApi.notifications(all = true, cacheOnly = true, page = page) }
             .getOrNull()
-            ?.let { toPage(it) }
+            ?.let { toPage(it, page) }
             ?.takeIf { it.items.isNotEmpty() }
 
-    private fun toPage(response: ApiResponse<List<Notification>>): PageResult<Notification> {
-        // GitHub caps this endpoint, so there is never a second page.
+    private fun toPage(response: ApiResponse<List<Notification>>, page: Int): PageResult<Notification> {
         val items = response.value
         // Threads read elsewhere are recorded at their last update, so activity that arrives later
         // (server sends them back as unread) is not suppressed by the local read state.
@@ -83,8 +84,10 @@ class NotificationsViewModel : PagedViewModel<Notification>() {
                 at = item.updatedAt?.toEpochMilli() ?: System.currentTimeMillis(),
             )
         }
-        TabBadges.setNotifications(unreadCount(items))
-        return PageResult(items, hasMore = false)
+        // The badge counts unread threads of the first page only: later pages arrive while
+        // scrolling and must not shrink the tab badge to that page's slice.
+        if (page == 1) TabBadges.setNotifications(unreadCount(items))
+        return PageResult(items, hasMore = response.hasMore(NOTIFICATIONS_PAGE_SIZE))
     }
 
     private fun unreadCount(items: List<Notification>): Int {

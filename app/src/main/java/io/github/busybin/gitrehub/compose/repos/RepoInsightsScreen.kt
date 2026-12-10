@@ -70,6 +70,11 @@ fun RepoInsightsScreen(
             contentPadding = PaddingValues(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (data.trafficUnavailable) {
+                item {
+                    MetaText(stringResource(R.string.m3_insights_unavailable))
+                }
+            }
             data.views?.let { views ->
                 item {
                     TrafficCard(

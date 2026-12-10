@@ -15,12 +15,12 @@ The components below are included or bundled and remain under their own licenses
 | commonmark-java | BSD-2-Clause |
 | HtmlCleaner | BSD-2-Clause |
 | MMKV | BSD-3-Clause |
-| AboutLibraries | Apache-2.0 |
 | BetterLinkMovementExtended | Apache-2.0 |
 | Foxlet Translate 0.5.0 (vendored AAR, `app/libs/foxlet-v0.5.0.aar`) | MIT |
 
-Full license texts for the Gradle dependencies are shown in the app under
-**Settings → About → Licenses**.
+The app has no in-app license screen; each library's license text ships with its
+upstream project (identifiable by the names above), and this app's own GPL-3.0 text
+ships in the repository root as `LICENSE`.
 
 ## Bundled assets
 

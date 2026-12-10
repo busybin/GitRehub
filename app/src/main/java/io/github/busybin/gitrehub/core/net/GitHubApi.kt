@@ -662,7 +662,8 @@ object GitHubApi {
             AUTO_MERGE_QUERY,
             buildJsonObject { put("id", JsonPrimitive(nodeId)) },
         )
-        val request = data["node"]?.jsonObject?.get("autoMergeRequest") ?: return null
+        val request = data["node"]?.takeIf { it !is JsonNull }?.jsonObject?.get("autoMergeRequest")
+            ?: return null
         if (request is JsonNull) return null
         return runCatching {
             GitHubClient.json.decodeFromJsonElement(AutoMergeRequest.serializer(), request)
@@ -1256,10 +1257,19 @@ object GitHubApi {
             "/repos/$owner/$repo/git/blobs/$sha",
             GitBlob.serializer(),
         ).value
-        if (blob.encoding != "base64") return blob.content.toByteArray(Charsets.UTF_8)
-        return runCatching {
-            android.util.Base64.decode(blob.content.replace("\n", ""), android.util.Base64.DEFAULT)
-        }.getOrDefault(ByteArray(0))
+        // Anything else (or a decode failure) must fail the sync loudly: storing an empty or
+        // raw-text file under the blob's real sha would poison the pack with no way to heal.
+        if (blob.encoding != "base64") {
+            throw java.io.IOException("Unexpected blob encoding '${blob.encoding}' for $sha")
+        }
+        return try {
+            android.util.Base64.decode(
+                blob.content.filter { !it.isWhitespace() },
+                android.util.Base64.DEFAULT,
+            )
+        } catch (e: Exception) {
+            throw java.io.IOException("Could not decode blob $sha", e)
+        }
     }
 
     /** Raw file text, fetched from the entry's own URL (works for private repositories too). */
@@ -1450,13 +1460,23 @@ object GitHubApi {
         val out = mutableListOf<T>()
         var page = 1
         while (page <= MAX_ALL_PAGES) {
-            val items = GitHubClient.get(
+            val response = GitHubClient.get(
                 path,
                 ListSerializer(itemSerializer),
                 query = query + mapOf("page" to "$page", "per_page" to "100"),
-            ).value
+            )
+            val items = response.value
             out += items
-            if (items.size < 100) break
+            // Link-rel is the authority: a server capping per_page below 100 still pages via
+            // next, and a full page without a next link is the end. (The size check stays as
+            // the fallback for servers that send no Link headers at all.)
+            val more = response.links.next != null || items.size >= 100
+            if (!more) break
+            if (page == MAX_ALL_PAGES) {
+                // Explicit over silent: handing back a half list that looks complete is worse
+                // than failing the picker outright.
+                throw IllegalStateException("List truncated at $MAX_ALL_PAGES pages: $path")
+            }
             page++
         }
         return out
@@ -1471,15 +1491,18 @@ object GitHubApi {
         val out = mutableListOf<T>()
         var page = 1
         while (page <= MAX_ALL_PAGES) {
-            val items = extract(
-                GitHubClient.get(
-                    path,
-                    serializer,
-                    query = mapOf("page" to "$page", "per_page" to "100"),
-                ).value
+            val response = GitHubClient.get(
+                path,
+                serializer,
+                query = mapOf("page" to "$page", "per_page" to "100"),
             )
+            val items = extract(response.value)
             out += items
-            if (items.size < 100) break
+            val more = response.links.next != null || items.size >= 100
+            if (!more) break
+            if (page == MAX_ALL_PAGES) {
+                throw IllegalStateException("List truncated at $MAX_ALL_PAGES pages: $path")
+            }
             page++
         }
         return out
@@ -1704,7 +1727,7 @@ object GitHubApi {
         )
         val repository = data["repository"]?.takeIf { it !is JsonNull }?.jsonObject ?: return null
         val repositoryId = repository["id"]?.asStringOrNull() ?: return null
-        val categories = repository["discussionCategories"]?.jsonObject
+        val categories = repository["discussionCategories"]?.takeIf { it !is JsonNull }?.jsonObject
             ?.get("nodes")?.jsonArray.orEmpty()
             .mapNotNull { node ->
                 val obj = node as? JsonObject ?: return@mapNotNull null
@@ -1738,7 +1761,8 @@ object GitHubApi {
                 put("body", JsonPrimitive(body))
             },
         )
-        val number = data["createDiscussion"]?.jsonObject?.get("discussion")?.jsonObject
+        val number = data["createDiscussion"]?.takeIf { it !is JsonNull }?.jsonObject
+            ?.get("discussion")?.takeIf { it !is JsonNull }?.jsonObject
             ?.get("number")?.asStringOrNull()?.toIntOrNull()
         return number ?: throw ApiException(422, "GraphQL: empty response")
     }
@@ -1824,7 +1848,7 @@ object GitHubApi {
 
     // ---------------------------------------------------------- notifications
 
-    /** GitHub caps this endpoint at 200 rows; there is no usable pagination beyond that. */
+    /** Page size for `/notifications` (the endpoint's own maximum). */
     const val NOTIFICATIONS_PAGE_SIZE = 200
 
     /**
@@ -1836,12 +1860,14 @@ object GitHubApi {
         all: Boolean = true,
         since: String? = null,
         cacheOnly: Boolean = false,
+        page: Int = 1,
         token: String? = null,
     ): ApiResponse<List<Notification>> = GitHubClient.get(
         "/notifications",
         ListSerializer(Notification.serializer()),
         query = buildMap {
             put("per_page", "$NOTIFICATIONS_PAGE_SIZE")
+            if (page > 1) put("page", "$page")
             if (all) put("all", "true")
             if (!since.isNullOrBlank()) put("since", since)
         },
@@ -1961,6 +1987,12 @@ internal fun watchSubscriptionBody(level: WatchLevel): JsonObject = buildJsonObj
     put("ignored", JsonPrimitive(level == WatchLevel.IGNORED))
 }
 
-/** Search asks for `per_page=PAGE_SIZE` too, so the same full-page guess works. */
-fun <T> ApiResponse<SearchResult<T>>.hasMoreSearch(pageSize: Int = GitHubApi.PAGE_SIZE): Boolean =
-    links.next != null || value.items.size >= pageSize
+/**
+ * Search asks for `per_page=PAGE_SIZE` too, so the same full-page guess works — except the
+ * 1000-result ceiling: search never serves beyond it, and asking past it answers 422, which
+ * load-more would surface as a failure. [page] is the page just fetched (1-based).
+ */
+fun <T> ApiResponse<SearchResult<T>>.hasMoreSearch(pageSize: Int = GitHubApi.PAGE_SIZE, page: Int = 1): Boolean {
+    if (page * pageSize >= 1000) return false
+    return links.next != null || value.items.size >= pageSize
+}

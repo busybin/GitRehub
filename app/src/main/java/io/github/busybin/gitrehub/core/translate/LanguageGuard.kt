@@ -55,7 +55,10 @@ object LanguageGuard {
         val kana = text.count { it in '\u3040'..'\u309F' || it in '\u30A0'..'\u30FF' }
         val hangul = text.count { it in '\uAC00'..'\uD7AF' }
         val cjk = text.count { isCjk(it) }
-        return kana > 0 || hangul >= letters * 0.2 || cjk >= letters * 0.3
+        // Kana uses the same 5% floor as the Japanese target check: a mostly-English paragraph
+        // that merely quotes one kana word is still English source, while real Japanese text
+        // clears the floor trivially.
+        return (kana > 0 && kana >= letters * 0.05) || hangul >= letters * 0.2 || cjk >= letters * 0.3
     }
 
     /** Characters used only in Simplified Chinese (their Traditional forms are different codepoints). */

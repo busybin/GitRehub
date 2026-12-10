@@ -83,12 +83,14 @@ object ReadState {
     val readBefore: StateFlow<Long> = _readBefore.asStateFlow()
 
     /** Moves the watermark forward; never backwards. */
+    @Synchronized
     fun markAllBefore(at: Long) {
         if (at <= _readBefore.value) return
         PrefHelper.putAny(KEY_READ_BEFORE, at.toString())
         _readBefore.value = at
     }
 
+    @Synchronized
     fun markRead(id: Long) {
         if (id == 0L) return
         if (readStore.add(id)) {
@@ -97,6 +99,7 @@ object ReadState {
         }
     }
 
+    @Synchronized
     fun markAllRead(ids: Collection<Long>) {
         var changed = false
         ids.forEach { id ->
@@ -109,6 +112,7 @@ object ReadState {
     }
 
     /** Marks a single notification/feed thread (see [ThreadKey]). */
+    @Synchronized
     fun markReadKey(key: String?, at: Long = System.currentTimeMillis()) {
         if (key.isNullOrBlank()) return
         if (readKeyStore.add(key)) {
@@ -122,6 +126,7 @@ object ReadState {
         }
     }
 
+    @Synchronized
     fun markReadKeys(keys: Collection<String>, at: Long = System.currentTimeMillis()) {
         var changed = false
         keys.forEach { key ->
@@ -141,6 +146,7 @@ object ReadState {
     }
 
     /** Undo [markReadKey] — used when a notification is swiped back to unread. */
+    @Synchronized
     fun unmarkReadKey(key: String?) {
         if (key.isNullOrBlank()) return
         val removedKey = readKeyStore.remove(key)
@@ -150,6 +156,7 @@ object ReadState {
     }
 
     /** Marks a push read; [key] comes from [ThreadKey.ofPush]. */
+    @Synchronized
     fun markReadPush(key: String?) {
         if (key.isNullOrBlank()) return
         if (pushStore.add(key)) {
@@ -158,6 +165,7 @@ object ReadState {
         }
     }
 
+    @Synchronized
     fun markReadPushes(keys: Collection<String>) {
         var changed = false
         keys.forEach { key ->
@@ -170,9 +178,11 @@ object ReadState {
     }
 
     /** True when this event was read (either the event itself or its underlying thread). */
+    @Synchronized
     fun isRead(eventId: Long, threadKey: String?): Boolean =
         readStore.contains(eventId) || (threadKey != null && readKeyStore.contains(threadKey))
 
+    @Synchronized
     fun clear() {
         readStore.clear()
         readKeyStore.clear()

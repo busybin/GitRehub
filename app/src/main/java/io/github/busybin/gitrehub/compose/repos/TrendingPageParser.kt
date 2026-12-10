@@ -33,6 +33,7 @@ object TrendingPageParser {
     private val TOTAL = Regex("""/stargazers"[^>]*>(?:\s*<svg.*?</svg>)?\s*([\d,]+)""",
         RegexOption.DOT_MATCHES_ALL)
     private val TAG = Regex("<[^>]+>")
+    private val WHITESPACE_RUN = Regex("\\s+")
 
     /** One parsed row: the repo plus the window-specific delta the page reported. */
     data class Row(val repo: Repo, val delta: Long)
@@ -61,7 +62,7 @@ object TrendingPageParser {
         val description = DESC.find(chunk)?.groupValues?.get(1)
             ?.let { unescape(TAG.replace(it, "")) }
             ?.trim()
-            ?.replace(Regex("\\s+"), " ")
+            ?.replace(WHITESPACE_RUN, " ")
             ?.takeIf { it.isNotEmpty() }
         val language = LANG.find(chunk)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
         val delta = DELTA.find(chunk)?.groupValues?.get(1)

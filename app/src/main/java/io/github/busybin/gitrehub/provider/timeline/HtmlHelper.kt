@@ -190,27 +190,37 @@ object HtmlHelper {
      */
     private fun stripHiddenBlocks(source: String): String {
         val out = StringBuilder(source.length)
-        val deadClosers = HashSet<String>()
+        // Dead openers, tracked per opener kind: three of the four kinds share the same
+        // "</div>" closer, so one kind's missing closer must not disable the others. A prefix
+        // that is absent from the rest of the text is dead too (the cursor only moves forward),
+        // which keeps absent kinds from rescanning the tail on every block.
+        val deadOpeners = HashSet<String>()
         var cursor = 0
         while (cursor < source.length) {
             var openAt = -1
             var openerLen = 0
             var closeTag = ""
+            var chosenPrefix = ""
             for ((prefix, close) in HIDDEN_OPENERS) {
-                if (close in deadClosers) continue
+                if (prefix in deadOpeners) continue
                 val idx = source.indexOf(prefix, cursor)
-                if (idx >= 0 && (openAt < 0 || idx < openAt)) {
+                if (idx < 0) {
+                    deadOpeners += prefix
+                    continue
+                }
+                if (openAt < 0 || idx < openAt) {
                     openAt = idx
                     openerLen = prefix.length
                     closeTag = close
+                    chosenPrefix = prefix
                 }
             }
             if (openAt < 0) break
             val closeAt = source.indexOf(closeTag, openAt + openerLen)
             if (closeAt < 0) {
-                // No closer exists beyond here: keep from this opener onward untouched and
-                // only look for the OTHER block kinds after it.
-                deadClosers += closeTag
+                // No closer for this kind exists beyond here: keep from this opener onward
+                // untouched and only look for the OTHER block kinds after it.
+                deadOpeners += chosenPrefix
                 out.append(source, cursor, openAt + openerLen)
                 cursor = openAt + openerLen
                 continue

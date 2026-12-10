@@ -31,6 +31,38 @@ class BetterLinkMovementExtended private constructor(context: Context) : LinkMov
     private var activeTextViewHashcode = 0
     private val gestureDetector: GestureDetector
     private val clickGestureListener = LinkClickGestureListener()
+    /** Span/view of the touch in flight; one stable listener serves every touch (no per-event allocation). */
+    private var pendingView: TextView? = null
+    private var pendingSpan: ClickableSpanWithText? = null
+    private val stableGestureListener = object : SimpleOnGestureListener() {
+        override fun onDown(e: MotionEvent): Boolean {
+            touchStartedOverLink = pendingSpan != null
+            return true
+        }
+        override fun onSingleTapUp(e: MotionEvent): Boolean {
+            val view = pendingView
+            val span = pendingSpan
+            if (view != null && span != null && touchStartedOverLink) {
+                dispatchUrlClick(view, span)
+                removeUrlHighlightColor(view)
+            }
+            pendingView = null
+            pendingSpan = null
+            touchStartedOverLink = false
+            return true
+        }
+        override fun onLongPress(e: MotionEvent) {
+            val view = pendingView
+            val span = pendingSpan
+            if (view != null && span != null && touchStartedOverLink) {
+                dispatchUrlLongClick(view, span)
+                removeUrlHighlightColor(view)
+            }
+            pendingView = null
+            pendingSpan = null
+            touchStartedOverLink = false
+        }
+    }
 
     private inner class LinkClickGestureListener : SimpleOnGestureListener() {
         var listener: SimpleOnGestureListener? = null
@@ -67,32 +99,14 @@ class BetterLinkMovementExtended private constructor(context: Context) : LinkMov
         } else {
             removeUrlHighlightColor(view)
         }
-        clickGestureListener.listener = object : SimpleOnGestureListener() {
-            override fun onDown(e: MotionEvent): Boolean {
-                touchStartedOverLink = touchedClickableSpan != null
-                return true
-            }
-
-            override fun onSingleTapUp(e: MotionEvent): Boolean {
-                if (touchedClickableSpan != null && touchStartedOverLink) {
-                    dispatchUrlClick(view, touchedClickableSpan)
-                    removeUrlHighlightColor(view)
-                }
-                touchStartedOverLink = false
-                return true
-            }
-
-            override fun onLongPress(e: MotionEvent) {
-                if (touchedClickableSpan != null && touchStartedOverLink) {
-                    dispatchUrlLongClick(view, touchedClickableSpan)
-                    removeUrlHighlightColor(view)
-                }
-                touchStartedOverLink = false
-            }
-        }
+        pendingView = view
+        pendingSpan = touchedClickableSpan
+        clickGestureListener.listener = stableGestureListener
         var ret = gestureDetector.onTouchEvent(event)
         if (!ret && event.action == MotionEvent.ACTION_UP) {
             clickGestureListener.listener = null
+            pendingView = null
+            pendingSpan = null
             removeUrlHighlightColor(view)
             touchStartedOverLink = false
             ret = true
@@ -157,7 +171,7 @@ class BetterLinkMovementExtended private constructor(context: Context) : LinkMov
     private fun removeUrlHighlightColor(textView: TextView) {
         if (isUrlHighlighted) {
             isUrlHighlighted = false
-            val text = textView.text as Spannable
+            val text = textView.text as? Spannable ?: return
             val highlightSpans = text.getSpans(0, text.length, BackgroundColorSpan::class.java)
             for (highlightSpan in highlightSpans) {
                 text.removeSpan(highlightSpan)
@@ -187,8 +201,8 @@ class BetterLinkMovementExtended private constructor(context: Context) : LinkMov
             return
         }
         val spanUrl = spanWithText.text()
-        val handled =
-            onLinkClickListener != null && onLinkClickListener!!(textView, spanUrl)
+        val listener = onLinkClickListener
+        val handled = listener != null && listener(textView, spanUrl)
         if (!handled) {
             span.onClick(textView)
         }
@@ -199,10 +213,7 @@ class BetterLinkMovementExtended private constructor(context: Context) : LinkMov
         val span = spanWithText.span()
         if (span !is URLSpan && span !is ImageClickSpan) return
         val spanUrl = spanWithText.text()
-        if (onLinkLongClickListener != null) onLinkLongClickListener!!(
-            textView,
-            spanUrl
-        )
+        onLinkLongClickListener?.invoke(textView, spanUrl)
     }
 
     internal class ClickableSpanWithText private constructor(
@@ -219,13 +230,15 @@ class BetterLinkMovementExtended private constructor(context: Context) : LinkMov
 
         companion object {
             fun ofSpan(textView: TextView, span: ClickableSpan): ClickableSpanWithText {
-                val s = textView.text as Spanned
+                val s = textView.text as? Spanned
                 val text: String = if (span is URLSpan) {
                     span.url
-                } else {
+                } else if (s != null) {
                     val start = s.getSpanStart(span)
                     val end = s.getSpanEnd(span)
-                    s.subSequence(start, end).toString()
+                    if (start >= 0 && end >= start) s.subSequence(start, end).toString() else ""
+                } else {
+                    ""
                 }
                 return ClickableSpanWithText(span, text)
             }

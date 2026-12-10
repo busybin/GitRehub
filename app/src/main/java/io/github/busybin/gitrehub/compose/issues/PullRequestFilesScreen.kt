@@ -632,7 +632,9 @@ private fun FileDiffCard(
                     .clip(RoundedCornerShape(8.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHighest),
             ) {
-                lines.forEach { line ->
+                // Cap the composed rows: one giant file used to become thousands of
+                // compositions inside a single item (jank/ANR on expand).
+                lines.take(MAX_DIFF_LINES).forEach { line ->
                     DiffRow(
                         line = line,
                         canComment = canComment,
@@ -642,10 +644,21 @@ private fun FileDiffCard(
                         onRemoveDraft = onRemoveDraft,
                     )
                 }
+                if (lines.size > MAX_DIFF_LINES) {
+                    Text(
+                        text = stringResource(R.string.m3_diff_more_lines, lines.size - MAX_DIFF_LINES),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(8.dp),
+                    )
+                }
             }
         }
     }
 }
+
+/** Rows composed for one expanded file; the rest collapses to a note (see m3_diff_more_lines). */
+private const val MAX_DIFF_LINES = 300
 
 @Composable
 private fun DiffRow(
@@ -825,7 +838,7 @@ private fun InlineCommentDialog(
     onDismiss: () -> Unit,
     onSubmit: (String) -> Unit,
 ) {
-    var body by remember { mutableStateOf("") }
+    var body by rememberSaveable(path, line.commentLine) { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -865,7 +878,7 @@ private fun ReviewDialog(
     onDismiss: () -> Unit,
     onSubmit: (String, String) -> Unit,
 ) {
-    var body by remember { mutableStateOf("") }
+    var body by rememberSaveable { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.m3_pr_review_title)) },

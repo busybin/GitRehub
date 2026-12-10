@@ -30,14 +30,40 @@ object ReferenceLinks {
         return out.toString()
     }
 
-    /** Odd indices between backticks are code spans and must not be rewritten. */
+    /**
+     * Code spans (delimited by equal-length backtick runs, so ``code`` works) must not be
+     * rewritten. The old single-character split flipped its parity on a double-backtick span
+     * and rewrote the code inside it.
+     */
     private fun linkLine(line: String, repo: String?): String {
-        val parts = line.split('`')
         val out = StringBuilder(line.length + 16)
-        parts.forEachIndexed { index, part ->
-            if (index > 0) out.append('`')
-            out.append(if (index % 2 == 0) replaceRefs(part, repo) else part)
+        var i = 0
+        var segStart = 0
+        var openRun = 0
+        while (i < line.length) {
+            if (line[i] == '`') {
+                var j = i
+                while (j < line.length && line[j] == '`') j++
+                val run = j - i
+                if (openRun == 0) {
+                    out.append(replaceRefs(line.substring(segStart, i), repo))
+                    out.append(line, i, j)
+                    openRun = run
+                    segStart = j
+                } else if (run == openRun) {
+                    out.append(line, segStart, j)
+                    openRun = 0
+                    segStart = j
+                }
+                i = j
+            } else {
+                i++
+            }
         }
+        out.append(
+            if (openRun == 0) replaceRefs(line.substring(segStart), repo)
+            else line.substring(segStart)
+        )
         return out.toString()
     }
 
@@ -49,6 +75,28 @@ object ReferenceLinks {
         val out = StringBuilder(text.length + 16)
         var cursor = 0
         var i = 0
+        // Next-closer positions are cached and only ever move forward: re-searching from every
+        // '<' to end-of-line made a long line with no '>' quadratic (tens of thousands of
+        // "<x" repeats in one line froze the main thread). Once a closer is absent it stays
+        // absent for the rest of the line.
+        var nextGt = -1
+        var nextParen = -1
+        fun findGt(from: Int): Int {
+            if (nextGt == -2) return -1
+            if (nextGt < from) {
+                nextGt = text.indexOf('>', from)
+                if (nextGt < 0) nextGt = -2
+            }
+            return nextGt
+        }
+        fun findParen(from: Int): Int {
+            if (nextParen == -2) return -1
+            if (nextParen < from) {
+                nextParen = text.indexOf(')', from)
+                if (nextParen < 0) nextParen = -2
+            }
+            return nextParen
+        }
         fun flushPlain(until: Int) {
             if (until > cursor) out.append(rewritePlain(text.substring(cursor, until), repo))
         }
@@ -57,7 +105,7 @@ object ReferenceLinks {
             val next = text.getOrNull(i + 1)
             when {
                 c == '<' && next != null && (next.isLetter() || next == '/' || next == '!' || next == '?') -> {
-                    val close = text.indexOf('>', i + 1)
+                    val close = findGt(i + 1)
                     if (close < 0) {
                         i++
                         continue
@@ -68,7 +116,7 @@ object ReferenceLinks {
                     cursor = i
                 }
                 c == ']' && next == '(' -> {
-                    val close = text.indexOf(')', i + 2)
+                    val close = findParen(i + 2)
                     if (close < 0) {
                         i++
                         continue

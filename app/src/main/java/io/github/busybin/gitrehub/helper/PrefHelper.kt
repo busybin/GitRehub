@@ -36,9 +36,21 @@ object PrefHelper {
     }
 
     fun <T> putAny(key: String, value: T?) {
-        if (key.isBlank() || value == null) return
+        if (key.isBlank()) return
+        // null (or a blank string) means "clear": setters that assign null to erase a value must
+        // actually erase it. The typed <String> key is the one string values live under, and a
+        // blank text can only come from a String/CharSequence value, so removing that entry is
+        // the whole job. Silently keeping the old value instead made "cleared" settings stick
+        // around (see NotifiedThreads: an emptied set wrote "" and the old ids stayed).
+        if (value == null) {
+            mmkv().removeValue(typed<String>(key))
+            return
+        }
         val text = value.toString()
-        if (text.isBlank()) return
+        if (text.isBlank()) {
+            mmkv().removeValue(typed<String>(key))
+            return
+        }
         when (value) {
             is String -> mmkv().putString(typed<String>(key), value)
             is Int -> mmkv().putInt(typed<Int>(key), value)
@@ -48,6 +60,11 @@ object PrefHelper {
             is Set<*> -> @Suppress("UNCHECKED_CAST") putStringSet(key, value as Set<String>)
             else -> mmkv().putString(typed<String>(key), text)
         }
+    }
+
+    /** Flushes pending MMKV writes to disk now, instead of whenever the async writer gets there. */
+    fun sync() {
+        runCatching { mmkv().sync() }
     }
 
     fun getString(key: String): String? = mmkv().getString(typed<String>(key), null)
@@ -78,6 +95,15 @@ object PrefHelper {
      * Used when leaving an account: keys such as `m3_repo_seen_owner/repo` name private repositories
      * and must not outlive the account they belong to.
      */
+    /** Logical keys (type tag stripped) whose stored key contains "@$prefix". */
+    fun keysWithPrefix(prefix: String): List<String> {
+        val needle = "@$prefix"
+        return mmkv().allKeys()?.mapNotNull { stored ->
+            val at = stored.indexOf('@')
+            if (at >= 0 && stored.contains(needle)) stored.substring(at + 1) else null
+        }.orEmpty()
+    }
+
     fun removeAllWithPrefix(prefix: String) {
         val needle = "@$prefix"
         mmkv().allKeys()?.forEach { key ->

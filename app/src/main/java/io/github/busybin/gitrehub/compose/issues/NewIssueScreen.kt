@@ -29,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +47,12 @@ import io.github.busybin.gitrehub.compose.common.render
  * New issue: title, body (Markdown), labels, assignees and milestone in a single `POST`.
  * On success the number is handed back via `onCreated`.
  */
+/** Set<String> state saver: the auto saver cannot persist a Set into a Bundle. */
+private val StringSetSaver = androidx.compose.runtime.saveable.listSaver<Set<String>, String>(
+    save = { it.toList() },
+    restore = { it.toSet() },
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NewIssueScreen(owner: String, repo: String, onCreated: (Int) -> Unit) {
@@ -55,13 +62,13 @@ fun NewIssueScreen(owner: String, repo: String, onCreated: (Int) -> Unit) {
     val error by vm.error.collectAsStateWithLifecycle()
     val created by vm.created.collectAsStateWithLifecycle()
 
-    var title by remember { mutableStateOf("") }
-    var body by remember { mutableStateOf(PendingText.issueBody.orEmpty()) }
+    var title by rememberSaveable { mutableStateOf("") }
+    var body by rememberSaveable { mutableStateOf(PendingText.issueBody.orEmpty()) }
     LaunchedEffect(Unit) { PendingText.issueBody = null }
-    var labels by remember { mutableStateOf(emptySet<String>()) }
-    var assignees by remember { mutableStateOf(emptySet<String>()) }
-    var milestone by remember { mutableStateOf<Int?>(null) }
-    var templateIndex by remember { mutableStateOf<Int?>(null) }
+    var labels by rememberSaveable(StringSetSaver) { mutableStateOf(emptySet<String>()) }
+    var assignees by rememberSaveable(StringSetSaver) { mutableStateOf(emptySet<String>()) }
+    var milestone by rememberSaveable { mutableStateOf<Int?>(null) }
+    var templateIndex by rememberSaveable { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(owner, repo) { vm.load(owner, repo) }
     LaunchedEffect(created) { created?.let(onCreated) }

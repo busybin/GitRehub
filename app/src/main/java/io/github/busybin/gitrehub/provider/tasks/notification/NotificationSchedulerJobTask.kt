@@ -47,6 +47,9 @@ class NotificationSchedulerJobTask : JobService() {
     /** Guards [jobFinished]: some OEMs throw when it runs twice for the same job. */
     private val finished = AtomicBoolean(false)
 
+    /** The in-flight poll, so [onStopJob] can cancel it instead of letting it finish late. */
+    private var activeJob: kotlinx.coroutines.Job? = null
+
     override fun onStartJob(job: JobParameters): Boolean {
         finished.set(false)
         if (SINGLE_JOB_ID != job.jobId && PrefGetter.notificationIntervalMinutes == -1) {
@@ -59,7 +62,7 @@ class NotificationSchedulerJobTask : JobService() {
             finishJob(job)
             return true
         }
-        scope.launch {
+        activeJob = scope.launch {
             try {
                 // null = nothing to poll or every account failed; in both cases keep the job chain
                 // and let the system back off when it was a failure.
@@ -78,7 +81,14 @@ class NotificationSchedulerJobTask : JobService() {
     }
 
     /** Job killed by the system (constraints etc.): return true so it is retried later. */
-    override fun onStopJob(jobParameters: JobParameters): Boolean = true
+    override fun onStopJob(jobParameters: JobParameters): Boolean {
+        // Seal and stop the work: without this, a coroutine finishing in the gap before
+        // onDestroy called jobFinished on the dead parameters and scheduled the next run,
+        // which some OEMs throw on (and the runaway poll duplicated the rescheduled run).
+        finished.set(true)
+        activeJob?.cancel()
+        return true
+    }
 
     override fun onDestroy() {
         scope.cancel()
@@ -194,11 +204,12 @@ class NotificationSchedulerJobTask : JobService() {
         scheduleNext(this)
     }
 
-    /** Fetch failed: let the system back off, and schedule the next run too so the chain survives. */
+    /** Fetch failed: hand back to the system with needsReschedule=true so it backs off. */
     private fun retryLater(job: JobParameters) {
         if (!finished.compareAndSet(false, true)) return
+        // No scheduleNext here: that replaced the system's pending retry (same JOB_ID),
+        // voiding the backoff policy and pinning failures to the plain interval.
         jobFinished(job, true)
-        scheduleNext(this)
     }
 
     private fun getPendingIntent(id: Long, url: String, login: String?): PendingIntent {
@@ -230,6 +241,9 @@ class NotificationSchedulerJobTask : JobService() {
         @JvmStatic
         fun scheduleNext(context: Context, minutes: Int = PrefGetter.notificationIntervalMinutes) {
             if (minutes == -1) return
+            // Foreground-service mode polls on its own; a job finishing after the toggle would
+            // otherwise re-schedule this chain and run two pollers side by side indefinitely.
+            if (io.github.busybin.gitrehub.compose.notifications.NotificationPrefs.foreground.value) return
             val interval = TimeUnit.MINUTES.toMillis(minutes.coerceAtLeast(1).toLong())
             val jobScheduler = context.getSystemService(JOB_SCHEDULER_SERVICE) as JobScheduler
             val builder = JobInfo.Builder(

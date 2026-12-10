@@ -57,6 +57,9 @@ class CodeBrowserViewModel : ViewModel() {
     /** Load generation; an answer for a directory the user already left is dropped. */
     private var generation = 0
 
+    /** Same discipline for the file index: a tree answer for the previous repo must not land. */
+    private var fileIndexGeneration = 0
+
     /** `ref|path` → listing; browsing rarely needs more than the current branch. */
     private val listings = object : LinkedHashMap<String, CodeListing>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CodeListing>) =
@@ -71,6 +74,7 @@ class CodeBrowserViewModel : ViewModel() {
         if (!same) {
             listings.clear()
             _fileIndex.value = null
+            fileIndexGeneration++
         }
         if (same && _state.value is LoadState.Ready) return
         load("", force = false)
@@ -84,7 +88,8 @@ class CodeBrowserViewModel : ViewModel() {
         val owner = owner
         val repo = repo
         val ref = ref
-        viewModelScope.launchLoad({ _fileIndex.value = it }) {
+        val gen = ++fileIndexGeneration
+        viewModelScope.launchLoad({ if (gen == fileIndexGeneration) _fileIndex.value = it }) {
             GitHubApi.gitTree(owner, repo, ref)
         }
     }

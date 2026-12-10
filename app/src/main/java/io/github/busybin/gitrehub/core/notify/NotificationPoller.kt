@@ -3,6 +3,9 @@ package io.github.busybin.gitrehub.core.notify
 import io.github.busybin.gitrehub.core.auth.TokenStore
 import io.github.busybin.gitrehub.core.model.Notification
 import io.github.busybin.gitrehub.core.net.GitHubApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 
 /**
  * Polls every stored account, not only the one in use.
@@ -31,13 +34,22 @@ object NotificationPoller {
             .filter { !it.isEnterprise && it.token.isNotBlank() }
             .sortedByDescending { it.login.equals(current, ignoreCase = true) }
         if (accounts.isEmpty()) return Round(emptyList(), emptySet())
+        // Accounts are independent round-trips: fetch them concurrently (the shared OkHttp
+        // client bounds real parallelism) instead of stacking one latency after another.
+        // Results are awaited in account order, so current-account-first dedupe is unchanged.
+        val results = coroutineScope {
+            accounts.map { account ->
+                async(Dispatchers.IO) {
+                    account to runCatching {
+                        GitHubApi.notifications(since = since, token = account.token).value
+                    }.getOrNull()
+                }
+            }.map { it.await() }
+        }
         var anySucceeded = false
         val inboxes = ArrayList<Inbox>(accounts.size)
         val failed = HashSet<String>()
-        for (account in accounts) {
-            val threads = runCatching {
-                GitHubApi.notifications(since = since, token = account.token).value
-            }.getOrNull()
+        for ((account, threads) in results) {
             if (threads == null) {
                 failed += account.login
                 continue

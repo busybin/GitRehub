@@ -7,9 +7,8 @@ package io.github.busybin.gitrehub.core.translate
  * renderer ([io.github.busybin.gitrehub.provider.timeline.HtmlHelper]) keeps every tag it knows,
  * so the segmentation has to respect the same structure:
  *
- * - **Never translated**: `<pre>`, `<code>`, `<script>`, `<style>`, `<svg>`, and the contents of
- *   headings' anchor links (`<a class="anchor">`). Those are code, markup or duplicated heading
- *   text; sending them away costs money and can come back corrupted.
+ * - **Never translated**: `<pre>`, `<code>`, `<script>`, `<style>`, `<svg>`. Those are code or
+ *   markup; sending them away costs money and can come back corrupted.
  * - **Split**: `p`, `li`, `td`, `th`, `h1`–`h6`, `blockquote` all end a block. Nested tags inside
  *   them (`strong`, `a`, `img`, `code`) do not.
  * - **Never merged across blocks**: two adjacent paragraphs are two blocks even if there is no
@@ -80,6 +79,25 @@ object HtmlSegmenter {
             blocks.add(TranslateBlock(blocks.size, text, adjusted, endAt))
         }
 
+        fun findTagEnd(html: String, from: Int): Int {
+            // A '>' inside a quoted attribute value (title="a -> b") must not end the tag early,
+            // or the rest of the attribute is treated as text and can be translated in place.
+            var quote: Char? = null
+            var j = from + 1
+            while (j < html.length) {
+                val c = html[j]
+                if (quote != null) {
+                    if (c == quote) quote = null
+                } else if (c == '"' || c == '\'') {
+                    quote = c
+                } else if (c == '>') {
+                    return j
+                }
+                j++
+            }
+            return -1
+        }
+
         while (i < html.length) {
             if (html[i] == '<') {
                 if (html.startsWith("<!--", i)) {
@@ -90,7 +108,7 @@ object HtmlSegmenter {
                     i = if (end < 0) html.length else end + 3
                     continue
                 }
-                val close = html.indexOf('>', i)
+                val close = findTagEnd(html, i)
                 if (close < 0) {
                     // Unterminated tag: treat the rest as text (the renderer does the same).
                     if (skipDepth == 0) {

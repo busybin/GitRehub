@@ -44,7 +44,7 @@ class OpenAiCompatTranslator(
     override val displayName: String = "OpenAI-compatible"
 
     override val signature: String
-        get() = "openai-compat:${settings.model}:${settings.baseUrl.trimEnd('/')}"
+        get() = "openai-compat:v$PROMPT_VERSION:${settings.model}:${settings.baseUrl.trimEnd('/')}"
 
     override suspend fun isAvailable(): Boolean =
         settings.baseUrl.isNotBlank() && settings.model.isNotBlank()
@@ -72,6 +72,10 @@ class OpenAiCompatTranslator(
             // Deterministic output: the same paragraph must not produce different cached text.
             put("temperature", 0.2)
             put("stream", false)
+            // Without an explicit ceiling, endpoints with a low default output limit truncate a
+            // full batch mid-array and every retry fails identically. 8192 tokens comfortably
+            // covers a 6000-character batch in any target language.
+            put("max_tokens", 8192)
             put(
                 "messages",
                 buildJsonArray {
@@ -98,9 +102,15 @@ class OpenAiCompatTranslator(
             }
             .build()
 
-        val body = try {
-            client.newCall(request).execute().use { response ->
-                val text = response.body?.string().orEmpty()
+        var body = ""
+        var attempt = 0
+        while (true) {
+            try {
+                body = client.newCall(request).execute().use { response ->
+                // Bounded read: the endpoint is user-configured and could answer with an
+                // unbounded body; peekBody caps what enters memory (an answer truncated by
+                // the cap simply fails parsing below, like any malformed answer).
+                val text = response.peekBody(MAX_RESPONSE_BYTES).string()
                 if (!response.isSuccessful) {
                     val detail = errorMessage(text)
                     throw when (response.code) {
@@ -119,15 +129,23 @@ class OpenAiCompatTranslator(
                     }
                 }
                 text
+                }
+                break
+            } catch (e: TranslationException) {
+                // One retry for transient failures (429/5xx/network): a single hiccup used to
+                // fail the whole batch (and, for a full README, leave it untranslated).
+                if (e.kind != TranslationException.Kind.UNAVAILABLE || attempt >= 1) throw e
+            } catch (e: IOException) {
+                if (attempt >= 1) {
+                    throw TranslationException(
+                        "Could not reach the translation service: ${e.message ?: "network error"}",
+                        TranslationException.Kind.UNAVAILABLE,
+                        e,
+                    )
+                }
             }
-        } catch (e: TranslationException) {
-            throw e
-        } catch (e: IOException) {
-            throw TranslationException(
-                "Could not reach the translation service: ${e.message ?: "network error"}",
-                TranslationException.Kind.UNAVAILABLE,
-                e,
-            )
+            attempt++
+            Thread.sleep(1_000L * attempt)
         }
 
         return parseContent(body, blocks.size)
@@ -218,6 +236,16 @@ class OpenAiCompatTranslator(
     }
 
     companion object {
+        /**
+         * Cache-key version for the prompt contract: bump whenever [SYSTEM_PROMPT], the
+         * temperature or the request shape changes, or stale translations keep hitting the
+         * cache under the old key (the Translator contract says engine changes must miss).
+         */
+        private const val PROMPT_VERSION = 1
+
+        /** Hard cap on the response body read into memory; batch answers are far below this. */
+        private const val MAX_RESPONSE_BYTES = 8L * 1024 * 1024
+
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
         private const val SYSTEM_PROMPT =
@@ -229,11 +257,16 @@ class OpenAiCompatTranslator(
          * The endpoint may sit behind a slow local model, but a README batch should never hang the
          * UI: 60s is far beyond a healthy answer and still bounded.
          */
-        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .build()
+        private val SHARED_CLIENT: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .build()
+        }
+
+        /** Process-wide client: pipelines are built per translation run, pools must not multiply. */
+        fun defaultClient(): OkHttpClient = SHARED_CLIENT
 
         /** Language names for the prompt; the codes come from [TranslatePrefs]. */
         fun languageName(code: String): String = when (code) {

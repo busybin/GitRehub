@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,8 +72,8 @@ fun ProfileScreen(
     val saving by vm.saving.collectAsStateWithLifecycle()
     val saveResult by vm.saveResult.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var showEdit by remember { mutableStateOf(false) }
-    var failedUrl by remember { mutableStateOf<String?>(null) }
+    var showEdit by rememberSaveable { mutableStateOf(false) }
+    var failedUrl by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun open(url: String) {
         if (!openInBrowser(context, url)) failedUrl = url
@@ -230,12 +231,12 @@ private fun EditProfileDialog(
     onDismiss: () -> Unit,
     onSave: (ProfileEdit) -> Unit,
 ) {
-    var name by remember { mutableStateOf(user.name.orEmpty()) }
-    var bio by remember { mutableStateOf(user.bio.orEmpty()) }
-    var company by remember { mutableStateOf(user.company.orEmpty()) }
-    var location by remember { mutableStateOf(user.location.orEmpty()) }
-    var blog by remember { mutableStateOf(user.blog.orEmpty()) }
-    var email by remember { mutableStateOf(user.email.orEmpty()) }
+    var name by rememberSaveable(user) { mutableStateOf(user.name.orEmpty()) }
+    var bio by rememberSaveable(user) { mutableStateOf(user.bio.orEmpty()) }
+    var company by rememberSaveable(user) { mutableStateOf(user.company.orEmpty()) }
+    var location by rememberSaveable(user) { mutableStateOf(user.location.orEmpty()) }
+    var blog by rememberSaveable(user) { mutableStateOf(user.blog.orEmpty()) }
+    var email by rememberSaveable(user) { mutableStateOf(user.email.orEmpty()) }
 
     AlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },

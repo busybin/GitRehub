@@ -180,7 +180,6 @@
     <string name="m3_feed_all_filtered">Всё на этой странице было отфильтровано</string>
     <string name="m3_feed_all_filtered_hint">Нажмите воронку в верхней панели, чтобы изменить или сбросить фильтры, либо воспользуйтесь пунктом «Показать всё» выше</string>
     <string name="m3_mark_all_read">Отметить всё как прочитанное</string>
-    <string name="m3_read_pill">Прочитано</string>
 
     <!-- event verbs -->
     <string name="m3_verb_new">новая активность</string>
@@ -285,7 +284,6 @@
     <string name="m3_no_tags">Нет тегов</string>
     <string name="m3_protected">Защищена</string>
     <string name="m3_default_pill">По умолчанию</string>
-    <string name="m3_default_branch">Ветка по умолчанию</string>
     <string name="m3_dir_empty">Этот каталог пуст</string>
     <string name="m3_symlink">Ссылка</string>
     <string name="m3_browser">Браузер</string>
@@ -984,7 +982,6 @@
     <string name="m3_code_search">Поиск по коду</string>
     <string name="m3_code_search_hint">Искать слова в этом репозитории</string>
     <string name="m3_code_search_empty">Совпадений нет.</string>
-    <string name="m3_search_action">Искать</string>
     <string name="m3_repo_edit">Изменить репозиторий</string>
     <string name="m3_repo_edit_saved">Репозиторий обновлён</string>
     <string name="m3_repo_description">Описание</string>
@@ -1113,11 +1110,8 @@
     <string name="m3_pack_saved">Сохранено %1$s · %2$s</string>
     <string name="m3_pack_stats">Файлов: %1$d · задач: %2$d</string>
     <string name="m3_pack_skipped">Пропущено файлов: %1$d (бинарные или > 2 МБ)</string>
-    <string name="m3_pack_include_code">Сохранять и исходники</string>
-    <string name="m3_pack_include_code_hint">Только текстовые файлы, до 2 МБ каждый.</string>
     <string name="m3_pack_estimating">Считаем размер…</string>
     <string name="m3_pack_estimate">Около %1$s · %2$d файлов</string>
-    <string name="m3_pack_estimate_failed">Не удалось оценить размер дерева.</string>
     <string name="m3_pack_start">Сохранить</string>
     <string name="m3_pack_update">Обновить</string>
     <string name="m3_pack_remove">Удалить офлайн-копию</string>
@@ -1237,6 +1231,8 @@
     <string name="m3_translate_api_key">Ключ API</string>
     <string name="m3_translate_api_key_desc">Хранится зашифрованным на устройстве. Оставьте пустым для локального сервера без ключа.</string>
     <string name="m3_translate_key_save_failed">Не удалось надёжно сохранить ключ API. После перезапуска приложения он может отсутствовать; проверьте место и повторите.</string>
+    <string name="m3_render_truncated">Этот документ очень длинный, поэтому здесь показана только первая часть. Откройте его на GitHub, чтобы прочитать остальное.</string>
+    <string name="m3_diff_more_lines">…и ещё %1$d строк (полный diff — смотрите на GitHub)</string>
     <string name="m3_translate_show_original_desc">Выкл. показывает только перевод. С оригиналом проще сверять термины и код.</string>
     <string name="m3_translate_cache">Кэш переводов</string>
     <string name="m3_translate_cache_desc">%1$s в %2$d абзацах. Переводы переиспользуются между репозиториями.</string>
@@ -1246,7 +1242,6 @@
     <string name="m3_translate_test">Проверить сервис</string>
     <string name="m3_translate_test_ok">Сервис ответил.</string>
     <string name="m3_translate_test_failed">Проверка не удалась: %1$s</string>
-    <string name="m3_translate_need_setup">Сначала настройте перевод.</string>
     <string name="m3_translate_failed_title">Не удалось перевести</string>
     <string name="m3_translate_failed_hint">Проверьте движок в «Настройки → Перевод README» и убедитесь, что локальная модель скачана.</string>
     <string name="m3_translate_needs_model">Сначала скачайте локальную модель: «Настройки → Перевод README».</string>

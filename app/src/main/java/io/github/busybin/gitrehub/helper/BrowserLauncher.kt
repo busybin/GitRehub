@@ -31,7 +31,14 @@ object BrowserLauncher {
     fun open(context: Context, uri: Uri): Boolean {
         val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (uri.scheme != "http" && uri.scheme != "https") {
-            return runCatching { context.startActivity(intent) }.isSuccess
+            // Markdown/HTML bodies are untrusted: an intent:// or file:// link must not be able
+            // to drive other apps. Only the dialer/mail hand-offs a reader plausibly tapped on
+            // purpose are let through; everything else reports "not launched" to the caller.
+            return if (uri.scheme == "mailto" || uri.scheme == "tel") {
+                runCatching { context.startActivity(intent) }.isSuccess
+            } else {
+                false
+            }
         }
         val browser = defaultBrowser(context)
         if (browser != null) {

@@ -9,6 +9,9 @@ package io.github.busybin.gitrehub.core.net
  */
 data class PageLinks(val next: Int? = null, val last: Int? = null) {
     companion object {
+        /** Precompiled: [parse] runs on every paginated response. */
+        private val PAGE_NUMBER = Regex("[?&]page=(\\d+)")
+
         fun parse(header: String?): PageLinks {
             if (header.isNullOrBlank()) return PageLinks()
             var next: Int? = null
@@ -17,7 +20,7 @@ data class PageLinks(val next: Int? = null, val last: Int? = null) {
                 val target = part.substringAfter('<', "").substringBefore('>', "")
                 val rel = part.substringAfter("rel=\"", "").substringBefore('"', "")
                 if (target.isBlank() || rel.isBlank()) return@forEach
-                val page = Regex("[?&]page=(\\d+)").find(target)?.groupValues?.get(1)?.toIntOrNull()
+                val page = PAGE_NUMBER.find(target)?.groupValues?.get(1)?.toIntOrNull()
                     ?: return@forEach
                 when (rel) {
                     "next" -> next = page

@@ -37,7 +37,9 @@ class DrawableHandler(
         // Badge rows (READMEs are full of `<p align="center"><a><img></a>…`) are inline: no line
         // break after each one, and let the text layout wrap them. A lone image stays a block.
         val inline = isInline(node)
-        val alt = node.getAttributeByName("alt")?.trim().orEmpty()
+        // Cap the alt text: an attacker-controlled attribute can be megabytes long, and the
+        // placeholder paints it verbatim.
+        val alt = node.getAttributeByName("alt")?.trim()?.take(200).orEmpty()
         if (isAutoImageDisabled) {
             builder.append(builder().clickable("Image") { view: View ->
                 SchemeParser.launchUri(view.context, src)
@@ -80,12 +82,17 @@ class DrawableHandler(
         builder.append(if (inline) " " else "\n")
     }
 
+    /** Paragraph -> inline verdict, so a badge row scans its subtree once, not per image. */
+    private val inlineCache =
+        java.util.Collections.synchronizedMap(java.util.WeakHashMap<TagNode, Boolean>())
+
     /** True when the image sits in a paragraph that also holds other images or text. */
     private fun isInline(node: TagNode): Boolean {
         var parent: TagNode? = node.parent
         while (parent != null && parent.name.equals("a", ignoreCase = true)) parent = parent.parent
         if (parent == null) return false
         if (!parent.name.equals("p", true) && !parent.name.equals("div", true)) return false
+        inlineCache[parent]?.let { return it }
         var images = 0
         var text = false
         fun scan(tag: TagNode) {
@@ -100,7 +107,9 @@ class DrawableHandler(
             }
         }
         scan(parent)
-        return images > 1 || text
+        val result = images > 1 || text
+        inlineCache[parent] = result
+        return result
     }
 
     /** True when the image is wrapped in a link to a different target (a badge): the link wins. */

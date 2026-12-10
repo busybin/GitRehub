@@ -145,7 +145,7 @@ fun ReleasesScreen(
                     contentPadding = PaddingValues(tokens.listPadding),
                     verticalArrangement = Arrangement.spacedBy(tokens.itemSpacing),
                 ) {
-                    itemsIndexed(releases) { index, release ->
+                    itemsIndexed(releases, key = { it.id }) { index, release ->
                         ReleaseCard(
                             release = release,
                             previousTag = releases.getOrNull(index + 1)?.tagName,
@@ -369,10 +369,15 @@ private fun ReleaseCard(
     }
 }
 
-/** `itemsIndexed` without the import noise above. */
+/**
+ * `itemsIndexed` without the import noise above. Keyed by [key] so per-card state (open
+ * menu, in-flight asset deletion) follows the release when the list shifts, instead of
+ * sticking to the position.
+ */
 private fun <T> androidx.compose.foundation.lazy.LazyListScope.itemsIndexed(
     items: List<T>,
+    key: (T) -> Any,
     itemContent: @Composable (Int, T) -> Unit,
 ) {
-    items(items.size) { index -> itemContent(index, items[index]) }
+    items(items.size, key = { index -> key(items[index]) }) { index -> itemContent(index, items[index]) }
 }

@@ -49,6 +49,14 @@ object Session {
     val canEditProfile: Boolean
         get() = TokenStore.scopes().let { it.isEmpty() || it.contains("user") }
 
+    /**
+     * Serializes every account-changing operation. Login, switch, removal, legacy import and
+     * sign-out all read-modify-write the same store and tear down the same caches; interleaved
+     * runs could restore a stale token mirror or clear the next account's drafts. Read-only
+     * operations (currentAccount/accounts/remoteUser) stay outside the lock.
+     */
+    private val accountMutex = kotlinx.coroutines.sync.Mutex()
+
     suspend fun currentAccount(): StoredAccount? = TokenStore.current()
 
     suspend fun accounts(): StoredAccounts {
@@ -86,7 +94,10 @@ object Session {
      * failed validation used to leave the app "signed in" with no account, so every request came
      * back unauthorized until the next launch.
      */
-    suspend fun loginWithToken(token: String): User {
+    suspend fun loginWithToken(token: String): User =
+        kotlinx.coroutines.sync.withLock(accountMutex) { loginWithTokenLocked(token) }
+
+    private suspend fun loginWithTokenLocked(token: String): User {
         val clean = token.trim()
         val response = GitHubApi.currentUser(clean)
         val user = response.value
@@ -107,10 +118,18 @@ object Session {
         // also pinned to their account's token (DraftQueue), so this ordering closes the rest.
         HttpCache.clear()
         clearImageCaches()
-        if (previous != null && !previous.equals(account.login, ignoreCase = true)) {
-            DraftQueue.clear()
+        val draftSnapshot =
+            if (previous != null && !previous.equals(account.login, ignoreCase = true)) {
+                DraftQueue.snapshot().also { DraftQueue.clear() }
+            } else {
+                null
+            }
+        if (!TokenStore.upsert(account, makeCurrent = true)) {
+            // The sign-in never landed: putting the previous account's drafts back is the least
+            // surprising outcome — they were never ours to destroy.
+            draftSnapshot?.let { DraftQueue.restoreSnapshot(it) }
+            throw IllegalStateException("Could not save the account")
         }
-        check(TokenStore.upsert(account, makeCurrent = true)) { "Could not save the account" }
         // A manual sign-in supersedes the pre-envelope plaintext token: leaving it in MMKV let
         // a later sign-out resurrect the old account through importLegacyAccount().
         TokenStore.forgetLegacyToken()
@@ -130,7 +149,10 @@ object Session {
      * whose token it is. Best-effort: offline on first launch just means no import and a normal
      * login screen.
      */
-    suspend fun importLegacyAccount(): Boolean {
+    suspend fun importLegacyAccount(): Boolean =
+        kotlinx.coroutines.sync.withLock(accountMutex) { importLegacyAccountLocked() }
+
+    private suspend fun importLegacyAccountLocked(): Boolean {
         if (TokenStore.current() != null) {
             // A stored account supersedes the plaintext legacy copy; a process death between
             // the original upsert and forgetLegacyToken() used to leave it behind forever.
@@ -142,7 +164,18 @@ object Session {
         // sign-in action from the user.
         if (TokenStore.isLocked) return false
         val token = TokenStore.legacyToken() ?: return false
-        val response = runCatching { GitHubApi.currentUser(token) }.getOrNull() ?: return false
+        val response = try {
+            GitHubApi.currentUser(token)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            // A dead legacy token (401) will never become valid; drop it instead of retrying a
+            // doomed /user call on every launch.
+            if ((t as? io.github.busybin.gitrehub.core.net.ApiException)?.error?.status == 401) {
+                TokenStore.forgetLegacyToken()
+            }
+            return false
+        }
         val user = response.value
         if (user.login.isBlank()) return false
         val account = StoredAccount(
@@ -186,7 +219,10 @@ object Session {
      * Switches accounts. The disk cache must go with it: OkHttp keeps one entry per URL, so pages
      * of the account just left must not be answerable for the one being entered.
      */
-    suspend fun switchTo(login: String): Boolean {
+    suspend fun switchTo(login: String): Boolean =
+        kotlinx.coroutines.sync.withLock(accountMutex) { switchToLocked(login) }
+
+    private suspend fun switchToLocked(login: String): Boolean {
         val current = TokenStore.current()
         // Already on that account (e.g. a notification tap racing the account switcher):
         // doing the full clear cycle would wipe this account's own offline copies and drafts.
@@ -196,27 +232,39 @@ object Session {
         val target = TokenStore.accounts().firstOrNull { it.login.equals(login, ignoreCase = true) }
             ?: return false
         val previous = current?.login
+        val previousToken = current?.token
         RepoPackSyncer.cancelAndJoin(silent = true)
         // Caches and drafts go before the stored token changes (see loginWithToken); the
         // previous account's offline copies go only after the switch is safely stored.
         HttpCache.clear()
         clearImageCaches()
         // Drafts are the account's own text; they must not be shown or sent under the next account.
+        val draftSnapshot = DraftQueue.snapshot()
         DraftQueue.clear()
-        if (!TokenStore.setCurrent(target.login)) return false
+        if (!TokenStore.setCurrent(target.login)) {
+            draftSnapshot.let { DraftQueue.restoreSnapshot(it) }
+            return false
+        }
         previous?.let { clearOfflineCopies(it) }
+        io.github.busybin.gitrehub.core.net.GitHubClient.evictTokenClient(previousToken)
         PrefGetter.token = TokenStore.current()?.token
         _accountRevision.value = _accountRevision.value + 1
         return true
     }
 
     /** Forgets a stored account; the current one can only be left through [logout]. */
-    suspend fun removeAccount(login: String): Boolean {
+    suspend fun removeAccount(login: String): Boolean =
+        kotlinx.coroutines.sync.withLock(accountMutex) { removeAccountLocked(login) }
+
+    private suspend fun removeAccountLocked(login: String): Boolean {
         // Same reason as switchTo/logout: a worker still writing into the pack directory would
         // recreate it after the wipe, and recover() would then adopt the half-written pack back
         // into the index for an account that is gone.
         RepoPackSyncer.cancelAndJoin(silent = true)
+        val removedToken =
+            TokenStore.accounts().firstOrNull { it.login.equals(login, ignoreCase = true) }?.token
         val removed = TokenStore.remove(login)
+        if (removed) io.github.busybin.gitrehub.core.net.GitHubClient.evictTokenClient(removedToken)
         // Only wipe the account's offline copies once the removal is actually stored; clearing
         // first destroyed them even when remove() refused (still current, or the save failed).
         if (removed) {
@@ -235,14 +283,23 @@ object Session {
     }
 
     /** Signs out: the account leaves the encrypted store and the in-memory token with it. */
-    suspend fun logout() {
+    suspend fun logout() = kotlinx.coroutines.sync.withLock(accountMutex) { logoutLocked() }
+
+    private suspend fun logoutLocked() {
         RepoPackSyncer.cancelAndJoin(silent = true)
         val previous = TokenStore.current()?.login
+        val previousToken = TokenStore.current()?.token
         // Shared caches go before the stored token changes (see loginWithToken); the account's
         // own offline copies and traces go only after the removal is safely stored.
         HttpCache.clear()
         clearImageCaches()
         val cleared = TokenStore.clearCurrent()
+        if (!cleared && previous != null) {
+            // The removal never reached disk: the account is still stored, so clearing the
+            // in-memory mirrors here would fake a sign-out that the next launch undoes.
+            return
+        }
+        io.github.busybin.gitrehub.core.net.GitHubClient.evictTokenClient(previousToken)
         // The pre-envelope plaintext token must not resurrect this account on the next launch.
         TokenStore.forgetLegacyToken()
         if (cleared) {

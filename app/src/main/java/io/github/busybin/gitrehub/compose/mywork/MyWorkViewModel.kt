@@ -93,6 +93,6 @@ class MyWorkViewModel : PagedViewModel<Issue>() {
             }
             TabBadges.setMyWorkSection(_section.value, unread)
         }
-        return PageResult(items, result.hasMoreSearch())
+        return PageResult(items, result.hasMoreSearch(page = page))
     }
 }

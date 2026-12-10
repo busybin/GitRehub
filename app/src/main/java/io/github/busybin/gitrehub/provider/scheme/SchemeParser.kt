@@ -73,11 +73,26 @@ object SchemeParser {
      */
     fun routeFor(uri: Uri): String? {
         val host = uri.host?.lowercase() ?: return null
-        if (host != "github.com" && host != "www.github.com") return null
-
         val s = uri.pathSegments.filter { it.isNotEmpty() }
 
+        // Gist hosts are declared in the manifest, so serve them natively here: the gist
+        // screen renders a whole gist (raw revision files included) from its id.
+        if (host == "gist.github.com" || host == "gist.githubusercontent.com") {
+            val id = if (host == "gist.github.com") s.lastOrNull() else s.getOrNull(1)
+            return if (!id.isNullOrEmpty()) Routes.gist(id) else null
+        }
+        // raw file: /<owner>/<repo>/<ref>/<path…> (slash-branches are repaired by the file
+        // viewer's segment shifting, like blob links).
+        if (host == "raw.githubusercontent.com") {
+            if (s.size < 4 || s[0].lowercase() in RESERVED_OWNERS) return null
+            return Routes.file(s[0], s[1], s.drop(3).joinToString("/"), s[2])
+        }
+        if (host != "github.com" && host != "www.github.com") return null
+
         if (s.size == 1 && s[0] == "notifications") return Routes.NOTIFICATIONS
+
+        // /<user> → profile (reserved site paths above stay with the browser).
+        if (s.size == 1 && s[0].lowercase() !in RESERVED_OWNERS) return Routes.user(s[0])
 
         if (s.size < 2) return null
         val owner = s[0]
@@ -116,6 +131,29 @@ object SchemeParser {
             return Routes.issue(owner, repo, number)
         }
 
+        // /owner/repo/commit/{sha} → commit detail (the most-shared link shape of all).
+        if (third == "commit" && s.size == 4) return Routes.commit(owner, repo, s[3])
+
+        // /owner/repo/compare/{base}...{head} → compare. Only the explicit .../.. forms are
+        // mapped: the separator is unambiguous even when a ref contains slashes, while a
+        // slash-bearing spec arrives as extra segments and stays with the browser.
+        if (third == "compare" && s.size == 4) {
+            val spec = s[3]
+            val sep = when {
+                spec.contains("...") -> "..."
+                spec.contains("..") -> ".."
+                else -> null
+            }
+            if (sep != null) {
+                val cut = spec.indexOf(sep)
+                val base = spec.substring(0, cut)
+                val head = spec.substring(cut + sep.length)
+                if (base.isNotEmpty() && head.isNotEmpty()) {
+                    return Routes.compare(owner, repo, base, head)
+                }
+            }
+        }
+
         // /owner/repo/releases/latest and releases/tag/v1.2.3 → release list.
         if (third == "releases" && (s.size == 4 || s.size == 5)) return Routes.releases(owner, repo)
 
@@ -133,6 +171,10 @@ object SchemeParser {
                 Routes.code(owner, repo, ref)
             } else if (third == "tree") {
                 Routes.code(owner, repo, ref, path)
+            } else if (path.isEmpty()) {
+                // "/blob/<ref>" with no file path: show the tree at that ref instead of a
+                // file page for "" that can never load.
+                Routes.code(owner, repo, ref)
             } else {
                 Routes.file(owner, repo, path, ref)
             }

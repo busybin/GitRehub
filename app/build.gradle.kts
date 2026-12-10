@@ -5,7 +5,6 @@ plugins {
     id("org.jetbrains.kotlin.plugin.parcelize")
     // core/net serializes with kotlinx.serialization; the compiler plugin generates serializers.
     id("org.jetbrains.kotlin.plugin.serialization")
-    id("com.mikepenz.aboutlibraries.plugin")
 }
 
 fun loadConfig(): HashMap<String, String> {
@@ -90,8 +89,8 @@ android {
         }
         debug {
             signingConfig = signingConfigs.getByName("debug")
-            // The package keeps a .debug suffix (coexists with release, separate data), but the
-            // display name and version drop "debug".
+            // The package keeps a .debug suffix (coexists with release, separate data); the
+            // display name is overridden to "GitRehub Debug" in src/debug/res/values.
             applicationIdSuffix = ".debug"
         }
     }
@@ -139,10 +138,6 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.9.3")
     implementation("com.squareup.okhttp3:logging-interceptor:4.9.3")
 
-    // about lib (the About screen uses the Compose variant only)
-    implementation("com.mikepenz:aboutlibraries-core:15.3.0")
-    implementation("com.mikepenz:aboutlibraries-compose-m3:15.3.0")
-
     // HtmlSpanner + htmlcleaner (still used by the read-view HTML → Spannable pipeline)
     implementation("com.github.NightWhistler:HtmlSpanner:0.4")
     implementation("net.sourceforge.htmlcleaner:htmlcleaner:2.2")
@@ -181,7 +176,7 @@ dependencies {
 
     // Modern UI layer (Compose).
     // The BOM must match the Compose version actually resolved at runtime: an older BOM pinned
-    // compile-time 1.7.5 while aboutlibraries/coil lifted the runtime to 1.12.1, and a signature
+    // compile-time 1.7.5 while Coil lifted the runtime to 1.12.1, and a signature
     // change (FlowRow) caused NoSuchMethodError. BOM 2026.09.00 = 1.12.1 + material3 1.4.0.
     // Before changing it, compare with: ./gradlew :app:dependencies --configuration debugRuntimeClasspath | grep compose
     val composeBom = platform("androidx.compose:compose-bom:2026.09.00")

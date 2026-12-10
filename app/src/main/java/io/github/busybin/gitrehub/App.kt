@@ -84,8 +84,11 @@ class App : Application(), ImageLoaderFactory {
     }
 
     private fun init() {
-        Report.init(applicationContext)
-        deleteDatabase("database.db")
+        // Decorative/cleanup steps are isolated one by one: a single throwing asset (font,
+        // emoji JSON) must never abort onCreate into a crash loop only clear-data can fix.
+        // The core chain (setupPreference -> TokenStore -> OfflineStatus) stays bare and ordered.
+        runCatching { Report.init(applicationContext) }
+        runCatching { deleteDatabase("database.db") }
         setupPreference()
         // Accounts/tokens live in an encrypted file; this also seeds the in-memory token the
         // OkHttp interceptors read.
@@ -94,10 +97,11 @@ class App : Application(), ImageLoaderFactory {
         OfflineStatus.init(this)
         // Finish or roll back a pack publish the process interrupted last time.
         runCatching { RepoPacks.recover(applicationContext) }
+        runCatching { io.github.busybin.gitrehub.core.offline.OfflineSaves.recover() }
         // Auto-sync is on by default; the stored value must be read before the UI collects it.
         runCatching { RepoPackPrefs.load() }
-        generateTypeface(this)
-        NotificationSchedulerJobTask.scheduleJob(this)
+        runCatching { generateTypeface(this) }
+        runCatching { NotificationSchedulerJobTask.scheduleJob(this) }
         // In foreground-service mode scheduleJob only cancels the job; nothing brought the service
         // back after a reboot or a process death (START_STICKY is not honoured across reboots and
         // there is no BOOT_COMPLETED receiver), so notifications stayed dead until the user opened
@@ -107,8 +111,8 @@ class App : Application(), ImageLoaderFactory {
             // A binder round trip; keep it off the startup thread.
             Thread { initShortcut() }.start()
         }
-        EmojiStore.load(this)
-        ColorsProvider.load()
+        runCatching { EmojiStore.load(this) }
+        runCatching { ColorsProvider.load() }
     }
 
     private fun setupPreference() {

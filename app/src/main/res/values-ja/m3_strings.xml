@@ -165,7 +165,6 @@
     <string name="m3_feed_all_filtered">このページの項目はすべてフィルターで除外されました</string>
     <string name="m3_feed_all_filtered_hint">トップバーの漏斗アイコンでフィルターを調整・解除するか、上の「すべて表示」をお使いください</string>
     <string name="m3_mark_all_read">すべて既読にする</string>
-    <string name="m3_read_pill">既読</string>
 
     <!-- event verbs -->
     <string name="m3_verb_new">新しいアクティビティ</string>
@@ -270,7 +269,6 @@
     <string name="m3_no_tags">タグがありません</string>
     <string name="m3_protected">保護</string>
     <string name="m3_default_pill">デフォルト</string>
-    <string name="m3_default_branch">デフォルトブランチ</string>
     <string name="m3_dir_empty">このディレクトリは空です</string>
     <string name="m3_symlink">リンク</string>
     <string name="m3_browser">ブラウザ</string>
@@ -971,7 +969,6 @@ GitHub にはサードパーティ製クライアント向けのプッシュチ�
     <string name="m3_code_search">コードを検索</string>
     <string name="m3_code_search_hint">このリポジトリ内の語句を検索</string>
     <string name="m3_code_search_empty">一致するコードがありません。</string>
-    <string name="m3_search_action">検索</string>
     <string name="m3_repo_edit">リポジトリを編集</string>
     <string name="m3_repo_edit_saved">リポジトリを更新しました</string>
     <string name="m3_repo_description">説明</string>
@@ -1100,11 +1097,8 @@ GitHub にはサードパーティ製クライアント向けのプッシュチ�
     <string name="m3_pack_saved">保存済み %1$s · %2$s</string>
     <string name="m3_pack_stats">%1$d ファイル · %2$d 件の Issue/PR</string>
     <string name="m3_pack_skipped">%1$d ファイルをスキップ（バイナリまたは 2 MB 超）</string>
-    <string name="m3_pack_include_code">ソースコードも保存</string>
-    <string name="m3_pack_include_code_hint">テキストファイルのみ、1 ファイル 2 MB まで。</string>
     <string name="m3_pack_estimating">サイズを計算中…</string>
     <string name="m3_pack_estimate">約 %1$s · %2$d ファイル</string>
-    <string name="m3_pack_estimate_failed">ツリーのサイズを測れませんでした。</string>
     <string name="m3_pack_start">今すぐ保存</string>
     <string name="m3_pack_update">更新</string>
     <string name="m3_pack_remove">オフラインコピーを削除</string>
@@ -1223,6 +1217,8 @@ GitHub にはサードパーティ製クライアント向けのプッシュチ�
     <string name="m3_translate_api_key">API キー</string>
     <string name="m3_translate_api_key_desc">端末内に暗号化して保存します。キー不要のローカルサーバーなら空欄。</string>
     <string name="m3_translate_key_save_failed">APIキーを安全に保存できませんでした。アプリ再起動後に失われている可能性があります。空き容量を確認して再試行してください。</string>
+    <string name="m3_render_truncated">このドキュメントは長いため、ここでは冒頭部分のみ表示しています。続きは GitHub で開いてください。</string>
+    <string name="m3_diff_more_lines">…他 %1$d 行（完全な diff は GitHub で表示してください）</string>
     <string name="m3_translate_show_original_desc">オフにすると翻訳だけを表示します。原文があると用語やコードを照合しやすいです。</string>
     <string name="m3_translate_cache">翻訳キャッシュ</string>
     <string name="m3_translate_cache_desc">キャッシュ %1$s、%2$d 段落。翻訳はリポジトリ間で再利用されます。</string>
@@ -1232,7 +1228,6 @@ GitHub にはサードパーティ製クライアント向けのプッシュチ�
     <string name="m3_translate_test">サービスをテスト</string>
     <string name="m3_translate_test_ok">サービスが応答しました。</string>
     <string name="m3_translate_test_failed">テストに失敗しました: %1$s</string>
-    <string name="m3_translate_need_setup">先に翻訳を設定してください。</string>
     <string name="m3_translate_failed_title">翻訳に失敗しました</string>
     <string name="m3_translate_failed_hint">「設定 → README の翻訳」でエンジンを確認し、オンデバイスモデルがダウンロード済みか確認してください。</string>
     <string name="m3_translate_needs_model">先にオンデバイスモデルをダウンロードしてください：設定 → README の翻訳。</string>

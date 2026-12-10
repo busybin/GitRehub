@@ -27,7 +27,8 @@ object DownloadIds {
 
     /** Ids older than this are dropped from the set: the system reuses nothing forever, and a stale
      *  entry only costs memory. */
-    private const val LIMIT = 64
+    // Generous: past this the oldest in-flight id is dropped and its completion posts nothing.
+    private const val LIMIT = 512
 
     private fun storageFile(): File = File(App.getInstance().noBackupFilesDir, FILE_NAME)
 

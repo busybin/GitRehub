@@ -170,7 +170,6 @@
     <string name="m3_feed_all_filtered">Tudo nesta página foi filtrado</string>
     <string name="m3_feed_all_filtered_hint">Toque no funil da barra superior para ajustar ou limpar os filtros, ou use \"Mostrar tudo\" acima</string>
     <string name="m3_mark_all_read">Marcar tudo como lido</string>
-    <string name="m3_read_pill">Lido</string>
 
     <!-- event verbs -->
     <string name="m3_verb_new">nova atividade</string>
@@ -275,7 +274,6 @@
     <string name="m3_no_tags">Nenhuma tag</string>
     <string name="m3_protected">Protegida</string>
     <string name="m3_default_pill">Padrão</string>
-    <string name="m3_default_branch">Branch padrão</string>
     <string name="m3_dir_empty">Este diretório está vazio</string>
     <string name="m3_symlink">Link</string>
     <string name="m3_browser">Navegador</string>
@@ -976,7 +974,6 @@ O GitHub não tem canal de push para clientes de terceiros, então isto é uma c
     <string name="m3_code_search">Pesquisar código</string>
     <string name="m3_code_search_hint">Pesquisar palavras neste repositório</string>
     <string name="m3_code_search_empty">Nenhum código corresponde.</string>
-    <string name="m3_search_action">Pesquisar</string>
     <string name="m3_repo_edit">Editar repositório</string>
     <string name="m3_repo_edit_saved">Repositório atualizado</string>
     <string name="m3_repo_description">Descrição</string>
@@ -1105,11 +1102,8 @@ O GitHub não tem canal de push para clientes de terceiros, então isto é uma c
     <string name="m3_pack_saved">Salvo %1$s · %2$s</string>
     <string name="m3_pack_stats">%1$d arquivos · %2$d issues</string>
     <string name="m3_pack_skipped">%1$d arquivos ignorados (binários ou acima de 2 MB)</string>
-    <string name="m3_pack_include_code">Salvar também o código</string>
-    <string name="m3_pack_include_code_hint">Somente arquivos de texto, até 2 MB cada.</string>
     <string name="m3_pack_estimating">Calculando o tamanho…</string>
     <string name="m3_pack_estimate">Cerca de %1$s · %2$d arquivos</string>
-    <string name="m3_pack_estimate_failed">Não foi possível medir a árvore.</string>
     <string name="m3_pack_start">Salvar agora</string>
     <string name="m3_pack_update">Atualizar</string>
     <string name="m3_pack_remove">Excluir cópia offline</string>
@@ -1229,6 +1223,8 @@ O GitHub não tem canal de push para clientes de terceiros, então isto é uma c
     <string name="m3_translate_api_key">Chave de API</string>
     <string name="m3_translate_api_key_desc">Guardada criptografada neste aparelho. Deixe vazia para um servidor local sem chave.</string>
     <string name="m3_translate_key_save_failed">Não foi possível salvar a chave de API com segurança. Ela pode não estar após reiniciar o app; verifique o espaço e tente de novo.</string>
+    <string name="m3_render_truncated">Este documento é muito longo, então apenas o início é exibido. Abra-o no GitHub para ler o restante.</string>
+    <string name="m3_diff_more_lines">…e mais %1$d linhas (veja o diff completo no GitHub)</string>
     <string name="m3_translate_show_original_desc">Desligado mostra só a tradução. Manter o original facilita conferir termos e código.</string>
     <string name="m3_translate_cache">Cache de tradução</string>
     <string name="m3_translate_cache_desc">%1$s em %2$d parágrafos. As traduções são reaproveitadas entre repositórios.</string>
@@ -1238,7 +1234,6 @@ O GitHub não tem canal de push para clientes de terceiros, então isto é uma c
     <string name="m3_translate_test">Testar o serviço</string>
     <string name="m3_translate_test_ok">O serviço respondeu.</string>
     <string name="m3_translate_test_failed">O teste falhou: %1$s</string>
-    <string name="m3_translate_need_setup">Configure a tradução primeiro.</string>
     <string name="m3_translate_failed_title">Falha na tradução</string>
     <string name="m3_translate_failed_hint">Verifique o motor em Configurações → Tradução de README e confirme que o modelo local foi baixado.</string>
     <string name="m3_translate_needs_model">Baixe o modelo local primeiro: Configurações → Tradução de README.</string>

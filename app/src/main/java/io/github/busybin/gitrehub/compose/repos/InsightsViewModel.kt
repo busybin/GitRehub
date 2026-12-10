@@ -25,6 +25,8 @@ data class InsightsData(
     val referrers: List<TrafficReferrer> = emptyList(),
     val paths: List<TrafficPath> = emptyList(),
     val alerts: List<DependabotAlert> = emptyList(),
+    /** A traffic endpoint failed (no permission): shown as unavailable, not as "no traffic". */
+    val trafficUnavailable: Boolean = false,
     /** Dependabot needs `security_events`; a token without it must not break the whole page. */
     val alertsUnavailable: Boolean = false,
     val staleIssues: List<Issue> = emptyList(),
@@ -52,18 +54,10 @@ class InsightsViewModel : ViewModel() {
     private suspend fun fetch(owner: String, repo: String, days: Int): InsightsData =
         withContext(Dispatchers.IO) {
             coroutineScope {
-                val views = async {
-                    runCatching { GitHubApi.trafficViews(owner, repo) }.getOrNull()
-                }
-                val clones = async {
-                    runCatching { GitHubApi.trafficClones(owner, repo) }.getOrNull()
-                }
-                val referrers = async {
-                    runCatching { GitHubApi.trafficReferrers(owner, repo) }.getOrDefault(emptyList())
-                }
-                val paths = async {
-                    runCatching { GitHubApi.trafficPaths(owner, repo) }.getOrDefault(emptyList())
-                }
+                val views = async { runCatching { GitHubApi.trafficViews(owner, repo) } }
+                val clones = async { runCatching { GitHubApi.trafficClones(owner, repo) } }
+                val referrers = async { runCatching { GitHubApi.trafficReferrers(owner, repo) } }
+                val paths = async { runCatching { GitHubApi.trafficPaths(owner, repo) } }
                 val alerts = async {
                     runCatching { GitHubApi.dependabotAlerts(owner, repo) }
                 }
@@ -72,11 +66,17 @@ class InsightsViewModel : ViewModel() {
                 }
                 val alertsResult = alerts.await()
                 val staleResult = stale.await()
+                val viewsResult = views.await()
+                val clonesResult = clones.await()
+                val referrersResult = referrers.await()
+                val pathsResult = paths.await()
                 InsightsData(
-                    views = views.await(),
-                    clones = clones.await(),
-                    referrers = referrers.await(),
-                    paths = paths.await(),
+                    views = viewsResult.getOrNull(),
+                    clones = clonesResult.getOrNull(),
+                    referrers = referrersResult.getOrDefault(emptyList()),
+                    paths = pathsResult.getOrDefault(emptyList()),
+                    trafficUnavailable = viewsResult.isFailure || clonesResult.isFailure ||
+                        referrersResult.isFailure || pathsResult.isFailure,
                     alerts = alertsResult.getOrDefault(emptyList()),
                     alertsUnavailable = alertsResult.isFailure,
                     staleIssues = staleResult.getOrDefault(emptyList()),

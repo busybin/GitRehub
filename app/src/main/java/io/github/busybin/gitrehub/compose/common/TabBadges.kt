@@ -32,21 +32,36 @@ object TabBadges {
 
     private val myWorkSections = mutableMapOf<MyWorkSection, Set<String>>()
 
-    @Volatile
-    private var refreshing = false
+    private val refreshing = java.util.concurrent.atomic.AtomicBoolean(false)
 
     @Volatile
     private var lastRefresh = 0L
 
+    /**
+     * Bumped by local read/unread adjustments (only touched under this object's monitor,
+     * like [myWorkSections]). A refresh that started before such an adjustment must not
+     * overwrite it with its by-then-stale absolute count when it lands.
+     */
+    private var adjustGeneration = 0L
+
+    @Synchronized
     fun setNotifications(count: Int) {
         _notifications.value = count.coerceAtLeast(0)
         publishWidget()
     }
 
     /** A single row was marked read (already counted as unread before the action). */
-    fun notificationRead() = setNotifications(_notifications.value - 1)
+    @Synchronized
+    fun notificationRead() {
+        adjustGeneration++
+        setNotifications(_notifications.value - 1)
+    }
 
-    fun notificationUnread() = setNotifications(_notifications.value + 1)
+    @Synchronized
+    fun notificationUnread() {
+        adjustGeneration++
+        setNotifications(_notifications.value + 1)
+    }
 
     /**
      * The badge counts unread rows, not every open row: GitHub's `total_count` never goes down when
@@ -99,7 +114,9 @@ object TabBadges {
         }
     }
 
+    @Synchronized
     fun reset() {
+        adjustGeneration++
         myWorkSections.clear()
         _notifications.value = 0
         _myWork.value = 0
@@ -108,10 +125,10 @@ object TabBadges {
 
     /** Reload both counts; pass [force] after login/account switch, the default is cheap to call often. */
     suspend fun refreshAll(force: Boolean = false) {
-        if (refreshing) return
-        if (!force && System.currentTimeMillis() - lastRefresh < STALE_MS) return
-        refreshing = true
+        // Atomic claim: two ON_RESUME calls used to both pass the check and double-hit the API.
+        if (!refreshing.compareAndSet(false, true)) return
         try {
+            if (!force && System.currentTimeMillis() - lastRefresh < STALE_MS) return
             withContext(Dispatchers.IO) {
                 if (!Session.isLoggedIn) {
                     reset()
@@ -124,24 +141,28 @@ object TabBadges {
                 lastRefresh = System.currentTimeMillis()
             }
         } finally {
-            refreshing = false
+            refreshing.set(false)
         }
     }
 
     private suspend fun refreshNotifications() {
+        val generationAtStart = synchronized(this) { adjustGeneration }
         val items = GitHubApi.notifications(all = true).value
         val keys = ReadState.readKeys.value
         val times = ReadState.readKeyTimes.value
-        setNotifications(
-            items.count { item ->
-                item.unread && !ThreadKey.isReadLocally(
-                    apiUrl = item.subject?.url,
-                    updatedAt = item.updatedAt?.toEpochMilli(),
-                    keys = keys,
-                    readAt = times,
-                )
-            },
-        )
+        val count = items.count { item ->
+            item.unread && !ThreadKey.isReadLocally(
+                apiUrl = item.subject?.url,
+                updatedAt = item.updatedAt?.toEpochMilli(),
+                keys = keys,
+                readAt = times,
+            )
+        }
+        synchronized(this) {
+            // A local read/unread landed while fetching: its fresher delta wins over this
+            // snapshot's absolute count; the next throttled refresh reconciles.
+            if (adjustGeneration == generationAtStart) setNotifications(count)
+        }
     }
 
     private suspend fun refreshMyWork(login: String) = coroutineScope {

@@ -49,6 +49,12 @@
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="http" />
         </intent>
+        <!-- Completed-download tap target: without this the VIEW probe on the content:// uri
+             resolves nothing on Android 11+ and every tap fell back to the downloads list. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="content" />
+        </intent>
     <!-- a second copy without a category, as androidx.browser declares it: with BROWSABLE some ROMs match no browser at all. -->
         <intent>
             <action android:name="android.intent.action.VIEW" />
@@ -176,6 +182,16 @@
             android:name=".provider.tasks.notification.NotificationForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <!-- Reboots: restart notification polling (the foreground service is not honoured
+             across reboots; RECEIVE_BOOT_COMPLETED is declared for this). -->
+        <receiver
+            android:name=".provider.tasks.BootReceiver"
+            android:exported="true"
+            android:permission="android.permission.RECEIVE_BOOT_COMPLETED">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
         <receiver
             android:name=".provider.tasks.notification.NotificationReplyReceiver"
             android:exported="false" />

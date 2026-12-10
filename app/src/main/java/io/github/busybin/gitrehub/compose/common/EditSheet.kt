@@ -64,8 +64,10 @@ fun EditSheet(
     canSubmit: Boolean = true,
     header: (@Composable () -> Unit)? = null,
 ) {
-    var title by remember(initialTitle) { mutableStateOf(initialTitle) }
-    var body by remember(initialBody) { mutableStateOf(initialBody) }
+    // Saveable (keyed by the initial values): rotation mid-comment used to wipe the text.
+    // A different initial (editing another comment) re-seeds via the input keys.
+    var title by rememberSaveable(initialTitle) { mutableStateOf(initialTitle) }
+    var body by rememberSaveable(initialBody) { mutableStateOf(initialBody) }
     var preview by rememberSaveable { mutableStateOf(false) }
     var showSnippets by rememberSaveable { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)

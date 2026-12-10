@@ -86,7 +86,11 @@ object IssueCreateGate {
 
     suspend fun allowed(owner: String, repo: String): Boolean {
         if (owner.isBlank() || repo.isBlank()) return false
-        val key = "$owner/$repo"
+        // Keyed by account too: this object cache outlives an account switch (switching
+        // restarts the Activity, not the process), so one account's write permission must
+        // never leak into another account's FAB.
+        val login = runCatching { Session.currentAccount()?.login }.getOrNull() ?: return false
+        val key = "${login.lowercase()}|${owner.lowercase()}/${repo.lowercase()}"
         cache[key]?.let { return it }
         val ok = runCatching {
             withContext(Dispatchers.IO) {
@@ -95,7 +99,10 @@ object IssueCreateGate {
             }
         }.getOrDefault(false)
         // Only cache a positive answer: a transient failure must not lock the FAB off forever.
-        if (ok) cache[key] = true
+        if (ok) {
+            if (cache.size >= 64) cache.clear()
+            cache[key] = true
+        }
         return ok
     }
 }
@@ -173,20 +180,25 @@ class IssuesViewModel : PagedViewModel<Issue>() {
     /** Loaded lazily, the first time the filter sheet opens. */
     fun loadOptions() {
         if (_options.value.loading || _options.value.labels.isNotEmpty()) return
+        val o = owner
+        val r = repo
         viewModelScope.launch {
             _options.value = _options.value.copy(loading = true, failed = false)
             val loaded = runCatching {
                 withContext(Dispatchers.IO) {
                     IssueFilterOptions(
-                        labels = GitHubApi.repoLabels(owner, repo),
-                        assignees = GitHubApi.assignableUsers(owner, repo),
-                        milestones = runCatching { GitHubApi.repoMilestones(owner, repo) }
+                        labels = GitHubApi.repoLabels(o, r),
+                        assignees = GitHubApi.assignableUsers(o, r),
+                        milestones = runCatching { GitHubApi.repoMilestones(o, r) }
                             .getOrDefault(emptyList()),
                     )
                 }
             }
-            _options.value = loaded.getOrElse {
-                _options.value.copy(loading = false, failed = true)
+            // Another repository may have been selected while these candidates loaded.
+            if (owner == o && repo == r) {
+                _options.value = loaded.getOrElse {
+                    _options.value.copy(loading = false, failed = true)
+                }
             }
         }
     }
@@ -199,6 +211,10 @@ class IssuesViewModel : PagedViewModel<Issue>() {
         }
         val query = currentQuery
         val out = mutableListOf<Issue>()
+        // One scan walks several upstream pages while the list shifts under it (new activity
+        // pushes rows down), so the same issue can arrive twice; dedupe by id or the list's
+        // key = { it.id } crashes on the duplicate.
+        val seenIds = HashSet<Long>()
         var more = false
         // A refresh restarts upstream; loadMore continues where the last successful fetch stopped.
         var cursor = if (page <= 1) 0 else upstreamPage
@@ -222,7 +238,7 @@ class IssuesViewModel : PagedViewModel<Issue>() {
                 milestone = query.milestone,
             )
             val items = response.value
-            out += items.filter { it.matchesKind() }
+            out += items.filter { it.matchesKind() && seenIds.add(it.id) }
             more = response.hasMore()
             if (!more) break
         }
@@ -240,15 +256,53 @@ class IssuesViewModel : PagedViewModel<Issue>() {
         val meta = RepoPacks.get(account, owner, repo) ?: return null
         if (!meta.includeIssues) return null
         val all = RepoPacks.issues(App.getInstance(), meta)
-        return all
+        val q = currentQuery
+        val wantedLabels = q.labels.map { it.lowercase() }.toSet()
+        val filtered = all
             .filter { it.isPullRequest == (kind == IssueKind.PULL) }
             .filter {
-                when (currentQuery.state) {
+                when (q.state) {
                     IssueFilter.OPEN -> !it.isClosed
                     IssueFilter.CLOSED -> it.isClosed
                     IssueFilter.ALL -> true
                 }
             }
+            .filter { issue ->
+                wantedLabels.isEmpty() ||
+                    issue.labels.any { it.name?.lowercase() in wantedLabels }
+            }
+            .filter { issue ->
+                q.assignee == null ||
+                    if (q.assignee == IssueQuery.NOBODY) {
+                        issue.assignees.isEmpty()
+                    } else {
+                        issue.assignees.any { it.login.equals(q.assignee, ignoreCase = true) }
+                    }
+            }
+            .filter { issue ->
+                q.milestone == null ||
+                    if (q.milestone == IssueQuery.NO_MILESTONE) {
+                        issue.milestone == null
+                    } else {
+                        issue.milestone?.number == q.milestone
+                    }
+            }
+        // The offline list must follow the same sort the online path asks the server for;
+        // otherwise changing filters offline looks like the filters do nothing.
+        return when (q.sort) {
+            IssueSort.CREATED -> filtered.sortedWith(
+                if (q.descending) compareByDescending<Issue> { it.createdAt }
+                else compareBy<Issue> { it.createdAt },
+            )
+            IssueSort.UPDATED -> filtered.sortedWith(
+                if (q.descending) compareByDescending<Issue> { it.updatedAt }
+                else compareBy<Issue> { it.updatedAt },
+            )
+            IssueSort.COMMENTS -> filtered.sortedWith(
+                if (q.descending) compareByDescending<Issue> { it.comments }
+                else compareBy<Issue> { it.comments },
+            )
+        }
     }
 
     private fun Issue.matchesKind(): Boolean =

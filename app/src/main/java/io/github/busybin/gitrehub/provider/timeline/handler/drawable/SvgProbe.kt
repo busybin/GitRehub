@@ -18,6 +18,13 @@ internal object SvgProbe {
     /** Bytes requested for a probe; an SVG root tag is always inside this window. */
     const val PROBE_BYTES = 2048
 
+    // Precompiled once: compiled per probe before (Regex instances are thread-safe).
+    private val SVG_ROOT = Regex("<svg[\\s>/]", RegexOption.IGNORE_CASE)
+    private val SVG_TAG = Regex("<svg\\b[^>]*>", RegexOption.IGNORE_CASE)
+    private val SIZE_ATTRIBUTES =
+        Regex("\\b(width|height|viewBox)\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+    private val VIEWBOX_SPLIT = Regex("[\\s,]+")
+
     /**
      * Raster extensions that can be trusted without a probe. Only formats whose URLs never carry
      * an `svg` document are listed: a query string or fragment is stripped before the check, so
@@ -39,7 +46,7 @@ internal object SvgProbe {
         val head = text.take(PROBE_BYTES).trimStart('\uFEFF', ' ', '\t', '\r', '\n')
         if (!head.startsWith("<")) return false
         // Skip an XML declaration, DOCTYPE or comment before the root element.
-        val root = Regex("<svg[\\s>/]", RegexOption.IGNORE_CASE).containsMatchIn(head)
+        val root = SVG_ROOT.containsMatchIn(head)
         return root
     }
 
@@ -53,16 +60,17 @@ internal object SvgProbe {
      */
     fun svgSize(text: String): Pair<Float, Float>? {
         val head = text.take(PROBE_BYTES)
-        val tag = Regex("<svg\\b[^>]*>", RegexOption.IGNORE_CASE).find(head)?.value ?: return null
-        fun attribute(name: String): String? =
-            Regex("\\b$name\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
-                .find(tag)?.groupValues?.get(1)
+        val tag = SVG_TAG.find(head)?.value ?: return null
+        // One pass for the three size attributes instead of a fresh Regex per attribute name.
+        val attributes = SIZE_ATTRIBUTES.findAll(tag)
+            .associate { it.groupValues[1].lowercase() to it.groupValues[2] }
+        fun attribute(name: String): String? = attributes[name.lowercase()]
 
         val width = attribute("width")?.let(::cssPixels)
         val height = attribute("height")?.let(::cssPixels)
         if (width != null && height != null && width > 0f && height > 0f) return width to height
 
-        val box = attribute("viewBox")?.trim()?.split(Regex("[\\s,]+"))
+        val box = attribute("viewBox")?.trim()?.split(VIEWBOX_SPLIT)
             ?.mapNotNull { it.toFloatOrNull() }
         if (box != null && box.size == 4 && box[2] > 0f && box[3] > 0f) return box[2] to box[3]
         return null

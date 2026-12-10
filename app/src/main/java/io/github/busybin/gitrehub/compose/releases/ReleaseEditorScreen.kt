@@ -60,7 +60,15 @@ fun ReleaseEditorScreen(
     val savedId by vm.savedId.collectAsStateWithLifecycle()
 
     LaunchedEffect(owner, repo, releaseId) { vm.load(owner, repo, releaseId) }
-    LaunchedEffect(savedId) { if (savedId != null) onDone() }
+    // Fires once per save: rotation between save and navigation re-runs this effect, and a
+    // second onDone() would pop an extra destination.
+    var doneFired by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(savedId) {
+        if (savedId != null && !doneFired) {
+            doneFired = true
+            onDone()
+        }
+    }
     val messageText = message?.render()
     LaunchedEffect(messageText) {
         if (messageText != null) {

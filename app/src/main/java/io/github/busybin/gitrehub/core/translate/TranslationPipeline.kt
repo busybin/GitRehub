@@ -98,7 +98,7 @@ class TranslationPipeline(
         fun dupCount(block: TranslateBlock): Int =
             missingBlocks.count { keys[it.index] == keys[block.index] }
 
-        if (cachedCount + skipped > 0) onPartial?.invoke(result)
+        if (cachedCount + skipped > 0) onPartial?.invoke(result.copy(skipped = skipped))
         if (missing.isEmpty()) return result.copy(skipped = skipped)
         var translatedCount = 0
         var failedCount = 0
@@ -171,6 +171,7 @@ class TranslationPipeline(
                         translated = translatedCount,
                         cached = cachedCount,
                         failed = failedCount,
+                        skipped = skipped,
                         error = lastError,
                     )
                 )
@@ -186,6 +187,7 @@ class TranslationPipeline(
                     translated = translatedCount,
                     cached = cachedCount,
                     failed = failedCount,
+                    skipped = skipped,
                     // A run that translated nothing is a failure even when every batch merely
                     // returned blanks (lastError) — never present it as success.
                     error = when {

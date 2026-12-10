@@ -80,6 +80,9 @@ class UserProfileViewModel : ViewModel() {
 
     private var loadedLogin: String? = null
 
+    /** Bumped per [load]; late tab answers for the previous login are dropped. */
+    private var generation = 0
+
     /** Switch tab, loading it on first use; `force` retries after a failure. */
     fun selectTab(login: String, tab: UserTab, force: Boolean = false) {
         _tab.value = tab
@@ -112,13 +115,16 @@ class UserProfileViewModel : ViewModel() {
         target: MutableStateFlow<LoadState<List<T>>?>,
         block: suspend () -> List<T>,
     ) {
+        val gen = generation
         target.value = LoadState.Loading
         viewModelScope.launch {
             val result = runCatching { block() }
-            target.value = result.fold(
-                onSuccess = { LoadState.Ready(it) },
-                onFailure = { LoadState.Failure(it.toUiText(), it) },
-            )
+            if (gen == generation) {
+                target.value = result.fold(
+                    onSuccess = { LoadState.Ready(it) },
+                    onFailure = { LoadState.Failure(it.toUiText(), it) },
+                )
+            }
         }
     }
 
@@ -127,8 +133,18 @@ class UserProfileViewModel : ViewModel() {
     fun load(login: String) {
         if (login.isBlank()) return
         if (loadedLogin == login && _state.value is LoadState.Ready) return
+        if (loadedLogin != null && loadedLogin != login) {
+            // Tab caches belong to the previous login; keeping them would show one user's
+            // starred/gists under another user's name when this VM is reused.
+            _starred.value = null
+            _gists.value = null
+            _following.value = null
+            _followers.value = null
+            _members.value = null
+        }
         loadedLogin = login
-        viewModelScope.launchLoad({ _state.value = it }) {
+        val gen = ++generation
+        viewModelScope.launchLoad({ if (gen == generation) _state.value = it }) {
             val user = GitHubApi.user(login)
             val repos = runCatching { GitHubApi.userRepos(login, 1).value }.getOrDefault(emptyList())
             val me = runCatching { Session.currentAccount()?.login }.getOrNull()

@@ -96,18 +96,16 @@ class ReadNotificationService : IntentService("ReadNotificationService") {
 
     private fun openNotification(id: Long, url: String?, readOnly: Boolean, login: String?) {
         if (id > 0 && url != null) {
-            cancelNotification(this, getSafeIntId(id))
-            if (readOnly) {
-                markSingleAsRead(id, login)
-            } else if (!isMarkAsReadEnabled) {
-                markSingleAsRead(id, login)
-            }
+            // Switch accounts FIRST, before cancelling the row or marking read: a thread of
+            // another account only makes sense under that account (private repositories,
+            // shared read state), and switching can fail (account deleted meanwhile). The old
+            // order cancelled the row and marked read, then bailed — the user lost both the
+            // notification and the thread, with only a toast to show for it. Switching
+            // restarts the UI on the new account; the route then opens on top of it.
+            var target: String? = null
             if (!readOnly) {
-                // A thread of another account only makes sense under that account (private
-                // repositories, shared read state). Switching restarts the UI on the new account;
-                // the route then opens on top of it.
                 val currentLogin = runBlocking { Session.currentAccount()?.login }
-                val target = login?.takeIf { !it.equals(currentLogin, ignoreCase = true) }
+                target = login?.takeIf { !it.equals(currentLogin, ignoreCase = true) }
                 if (target != null) {
                     val ok = runBlocking { Session.switchTo(target) }
                     if (!ok) {
@@ -121,6 +119,14 @@ class ReadNotificationService : IntentService("ReadNotificationService") {
                         Toast.LENGTH_SHORT,
                     ).show()
                 }
+            }
+            cancelNotification(this, getSafeIntId(id))
+            if (readOnly) {
+                markSingleAsRead(id, login)
+            } else if (!isMarkAsReadEnabled) {
+                markSingleAsRead(id, login)
+            }
+            if (!readOnly) {
                 // Notification subjects carry the REST URL (api.github.com/repos/o/r/issues/42).
                 // SchemeParser only handles web URLs, so without this rewrite a tap ends up in the
                 // browser showing raw JSON instead of our native issue / PR screen.

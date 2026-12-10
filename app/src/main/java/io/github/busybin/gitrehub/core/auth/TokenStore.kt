@@ -90,6 +90,12 @@ object TokenStore {
         state = readFile()
         seedTokenMirror()
         stripRawKeyUnlessOptedIn()
+        // Pre-envelope builds left the enterprise token and OTP codes in plaintext MMKV. No
+        // current code writes them any more; the envelope session token is the only credential.
+        // Wipe the residue so nothing reads it back (keys are the legacy MMKV names).
+        PrefHelper.clearKey<String>("enterprise_token")
+        PrefHelper.clearKey<String>("enterprise_otp_code")
+        PrefHelper.clearKey<String>("otp_code")
     }
 
     /**
@@ -104,14 +110,23 @@ object TokenStore {
      * stripping it would brick the accounts). A locked file is never touched here either.
      */
     private fun stripRawKeyUnlessOptedIn() {
+        // One-time migration: once an inspection has completed (stripped, or nothing to strip),
+        // later launches skip the file read entirely. The marker is only set on paths where the
+        // file was fully inspected; a keystore that cannot open it yet leaves no marker, so the
+        // next launch retries instead of deciding forever on a transient failure.
+        if (PrefHelper.getBoolean("raw_key_stripped_v1")) return
         if (needsUnlock || keepKeyInBackup()) return
         val target = file ?: return
         val snapshot = state ?: return
         if (snapshot.accounts.isEmpty()) return
         val bytes = runCatching { target.readBytes() }.getOrNull() ?: return
-        if (!AccountEnvelope.isEnvelope(bytes) || !AccountEnvelope.hasRawKey(bytes)) return
+        if (!AccountEnvelope.isEnvelope(bytes) || !AccountEnvelope.hasRawKey(bytes)) {
+            PrefHelper.putAny("raw_key_stripped_v1", true)
+            return
+        }
         if (!AccountEnvelope.canOpenOnDevice(bytes, deviceKey)) return
         persist(snapshot)
+        PrefHelper.putAny("raw_key_stripped_v1", true)
     }
 
     fun current(): StoredAccount? {
@@ -284,7 +299,19 @@ object TokenStore {
                 AccountFile()
             }
 
-            AccountEnvelope.Opened.Unreadable -> abandon(target)
+            AccountEnvelope.Opened.Unreadable -> {
+                // The envelope parses but no wrapper opens it. That is indistinguishable from a
+                // transient keystore failure (a daemon restart makes unwrap return null), so
+                // abandoning the file here signed every account out on a hiccup. Keep the file
+                // exactly where it is and stay locked without an unlock prompt (a passphrase
+                // wrapper would have reported Locked): an explicit sign-in copies the sealed
+                // file aside through the locked upsert path, so nothing stays reachable, but
+                // nothing is destroyed on a guess either.
+                locked = true
+                needsUnlock = false
+                unlockRequested.value = false
+                AccountFile()
+            }
         }
     }
 

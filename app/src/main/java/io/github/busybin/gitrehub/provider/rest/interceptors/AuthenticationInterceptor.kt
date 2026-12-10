@@ -20,9 +20,11 @@ class AuthenticationInterceptor(
         if (!LinkParserHelper.isTokenHost(request.url.host)) return chain.proceed(request)
         val enterprise = LinkParserHelper.isEnterprise(request.url.host)
         val authToken = token?.takeIf { it.isNotBlank() }
-            ?: if (enterprise) PrefGetter.enterpriseToken else PrefGetter.token
+            ?: if (enterprise) (PrefGetter.enterpriseToken ?: PrefGetter.token) else PrefGetter.token
+        // OTP codes are one-time by definition and no current flow stores one; only an
+        // explicitly supplied code goes out. Reading a leftover code from MMKV resent it
+        // (in plaintext) on every request, forever.
         val otpCode = otp?.takeIf { it.isNotBlank() }
-            ?: if (enterprise) PrefGetter.enterpriseOtpCode else PrefGetter.otpCode
 
         val builder = chain.request().newBuilder()
         var authorised = false

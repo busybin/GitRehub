@@ -37,9 +37,16 @@ object SavedReplies {
         write(_items.value.filterNot { it == reply })
     }
 
-    /** Replace the whole list (settings import). */
+    /** Replace the whole list (settings import), sanitized like [add] sanitizes. */
     fun replaceAll(replies: List<SavedReply>) {
-        write(replies.take(MAX))
+        // Trim, drop blanks, dedupe by body, cap: a hand-edited backup must not resurrect
+        // duplicates/blanks the list UI would key on (the searches import learned this first).
+        val clean = replies
+            .map { SavedReply(it.title.trim(), it.body.trim()) }
+            .filter { it.body.isNotEmpty() }
+            .distinctBy { it.body }
+            .take(MAX)
+        write(clean)
     }
 
     private fun write(value: List<SavedReply>) {

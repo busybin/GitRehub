@@ -31,7 +31,17 @@ object DownloadNotifications {
     /** Id for the self-update APK notification (download ids are small, so they cannot collide). */
     const val UPDATE_ID = BASE + 0x00FFFFFF
 
-    fun id(downloadId: Long): Int = BASE + (downloadId and 0xFFFFFF).toInt()
+    fun id(downloadId: Long): Int {
+        // Mix all bits instead of masking the low 24: download ids (and the millis seed used
+        // for failures) are sequential, so the masked form cycled the whole 16M space —
+        // reaching UPDATE_ID — while a long download ran.
+        var x = downloadId
+        x = x xor (x ushr 33)
+        x *= 2654435761L
+        x = x xor (x ushr 29)
+        val slot = ((x ushr 32) and 0xFFFFFFL).toInt()
+        return BASE + if (slot == 0xFFFFFF) 0 else slot
+    }
 
     /** Whether *this* app may post on the download channel right now. */
     fun canNotify(context: Context): Boolean {

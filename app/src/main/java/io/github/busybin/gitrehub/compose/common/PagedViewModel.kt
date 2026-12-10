@@ -103,11 +103,21 @@ abstract class PagedViewModel<T> : ViewModel() {
                 if (!hadContent) paintCached()
                 val result = withContext(Dispatchers.IO) { fetch(1) }
                 accumulated.clear()
-                accumulated.addAll(result.items)
+                // A shifting upstream list can hand the same row twice inside one fetch (the
+                // issues scan walks several upstream pages); the loadMore path already dedupes
+                // by itemKey, and refresh must do the same or the duplicate key crashes the list.
+                val seen = HashSet<Any>()
+                accumulated.addAll(result.items.filter { item ->
+                    val key = itemKey(item)
+                    key == null || seen.add(key)
+                })
                 page = 1
                 _hasMore.value = result.hasMore
                 _state.value = LoadState.Ready(accumulated.toList())
                 _refreshError.value = null
+                // Fresh first page makes last round's loadMore failure meaningless; leaving it
+                // set blocks scroll-triggered loading until the footer retry is tapped.
+                _loadMoreError.value = null
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (t: Throwable) {

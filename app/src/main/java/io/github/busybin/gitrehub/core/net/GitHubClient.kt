@@ -17,6 +17,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -59,8 +61,20 @@ object GitHubClient {
     /** Same base as the legacy stack, so a smoke build can point the whole app at a mock. */
     private val apiRoot = BuildConfig.REST_URL.trimEnd('/')
 
-    /** GraphQL lives next to REST; on github.com that is `api.github.com/graphql`. */
-    private val graphQlUrl = "$apiRoot/graphql"
+    /**
+     * GraphQL lives next to the API root; on github.com that is `api.github.com/graphql`.
+     * An enterprise REST root carries the `/api/v3` prefix, but GraphQL sits beside the API
+     * root (`/api/graphql`), not under the REST prefix, so derive it from the origin there.
+     */
+    private val graphQlUrl: String = run {
+        val root = runCatching { java.net.URI(apiRoot) }.getOrNull()
+        val path = root?.path?.trimEnd('/') ?: ""
+        if (root != null && path.endsWith("/api/v3")) {
+            "${root.scheme}://${root.authority}/api/graphql"
+        } else {
+            "$apiRoot/graphql"
+        }
+    }
 
     val json: Json = Json {
         ignoreUnknownKeys = true
@@ -106,6 +120,11 @@ object GitHubClient {
         }
         cacheOnly -> cacheOnlyClient
         else -> sharedClient
+    }
+
+    /** Drops the per-token client (and its live token reference) on sign-out/account removal. */
+    fun evictTokenClient(token: String?) {
+        if (!token.isNullOrBlank()) tokenClients.remove(token)
     }
 
     suspend fun <T> get(
@@ -213,6 +232,10 @@ object GitHubClient {
         response.use { r ->
             val text = try {
                 r.body?.readTextLimited() ?: ""
+            } catch (e: ApiException) {
+                // ApiException is an IOException: the too-large (413) failure must keep its
+                // status instead of being rewritten to 0/offline by the catch below.
+                throw e
             } catch (e: IOException) {
                 throw ApiException(ApiError(0, e.message ?: e.javaClass.simpleName), e)
             }
@@ -364,7 +387,8 @@ object GitHubClient {
                     ?: "GraphQL error"
                 throw ApiException(422, message)
             }
-            root["data"]?.jsonObject ?: throw ApiException(422, "GraphQL: empty response")
+            root["data"]?.takeIf { it !is JsonNull }?.jsonObject
+                ?: throw ApiException(422, "GraphQL: empty response")
         }
 
     private fun <T> decode(body: String, serializer: KSerializer<T>): T = try {
@@ -392,6 +416,8 @@ object GitHubClient {
             // 404 checks) see the documented failure shape instead of a raw IOException.
             val text = try {
                 r.body?.readTextLimited().orEmpty()
+            } catch (e: ApiException) {
+                throw e
             } catch (e: IOException) {
                 throw ApiException(ApiError(0, e.message ?: e.javaClass.simpleName), e)
             }
@@ -405,9 +431,16 @@ object GitHubClient {
     }
 
     private fun errorFor(code: Int, body: String, headers: Headers): ApiException {
-        val message = runCatching {
-            json.parseToJsonElement(body).jsonObject["message"]?.jsonPrimitive?.content
-        }.getOrNull().orEmpty().ifBlank { "HTTP $code" }
+        val parsed = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+        val base = parsed?.get("message")?.jsonPrimitive?.content.orEmpty().ifBlank { "HTTP $code" }
+        // 422s carry the actionable detail in errors[0].message ("Validation Failed" alone
+        // tells the user nothing about which field was rejected); surface it when present.
+        val detail = parsed?.get("errors")
+            ?.let { runCatching { it.jsonArray }.getOrNull() }
+            ?.firstOrNull()
+            ?.let { runCatching { it.jsonObject["message"]?.jsonPrimitive?.content }.getOrNull() }
+            ?.takeIf { it.isNotBlank() && it != base }
+        val message = if (detail != null) "$base: $detail" else base
         val remaining = headers["X-RateLimit-Remaining"]?.toIntOrNull()
         val reset = headers["X-RateLimit-Reset"]?.toLongOrNull()
         // Secondary rate limits answer 429 (or 403) with Retry-After while the primary window

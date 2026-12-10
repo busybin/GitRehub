@@ -190,7 +190,6 @@
     <string name="m3_feed_all_filtered">تمت تصفية كل شيء في هذه الصفحة</string>
     <string name="m3_feed_all_filtered_hint">اضغط على أيقونة التصفية في الشريط العلوي لتعديل عوامل التصفية أو مسحها، أو استخدم «عرض الكل» أعلاه</string>
     <string name="m3_mark_all_read">تعليم الكل كمقروء</string>
-    <string name="m3_read_pill">مقروء</string>
 
     <!-- event verbs -->
     <string name="m3_verb_new">نشاط جديد</string>
@@ -295,7 +294,6 @@
     <string name="m3_no_tags">لا توجد وسوم</string>
     <string name="m3_protected">محمي</string>
     <string name="m3_default_pill">افتراضي</string>
-    <string name="m3_default_branch">الفرع الافتراضي</string>
     <string name="m3_dir_empty">هذا المجلد فارغ</string>
     <string name="m3_symlink">رابط</string>
     <string name="m3_browser">المتصفح</string>
@@ -996,7 +994,6 @@
     <string name="m3_code_search">بحث في الشيفرة</string>
     <string name="m3_code_search_hint">ابحث عن كلمات في هذا المستودع</string>
     <string name="m3_code_search_empty">لا شيفرة مطابقة.</string>
-    <string name="m3_search_action">بحث</string>
     <string name="m3_repo_edit">تعديل المستودع</string>
     <string name="m3_repo_edit_saved">تم تحديث المستودع</string>
     <string name="m3_repo_description">الوصف</string>
@@ -1125,11 +1122,8 @@
     <string name="m3_pack_saved">محفوظ %1$s · %2$s</string>
     <string name="m3_pack_stats">%1$d ملفًا · %2$d مشكلة</string>
     <string name="m3_pack_skipped">تم تخطي %1$d ملفًا (ثنائي أو أكبر من 2 ميغابايت)</string>
-    <string name="m3_pack_include_code">حفظ الشيفرة أيضًا</string>
-    <string name="m3_pack_include_code_hint">ملفات نصية فقط، بحد أقصى 2 ميغابايت لكل ملف.</string>
     <string name="m3_pack_estimating">جارٍ حساب الحجم…</string>
     <string name="m3_pack_estimate">حوالي %1$s · %2$d ملفًا</string>
-    <string name="m3_pack_estimate_failed">تعذّر قياس شجرة الملفات.</string>
     <string name="m3_pack_start">حفظ الآن</string>
     <string name="m3_pack_update">تحديث</string>
     <string name="m3_pack_remove">حذف النسخة دون اتصال</string>
@@ -1249,6 +1243,8 @@
     <string name="m3_translate_api_key">مفتاح API</string>
     <string name="m3_translate_api_key_desc">يُحفظ مشفّرًا على هذا الجهاز. اتركه فارغًا لخادم محلي بلا مفتاح.</string>
     <string name="m3_translate_key_save_failed">تعذّر حفظ مفتاح API بأمان. قد يختفي بعد إعادة تشغيل التطبيق؛ تحقق من مساحة التخزين وحاول مجددًا.</string>
+    <string name="m3_render_truncated">هذا المستند طويل جدًا، لذا يُعرض بدايته فقط هنا. افتحه على GitHub لقراءة الباقي.</string>
+    <string name="m3_diff_more_lines">…و%1$d سطرًا إضافيًا (افتح على GitHub لعرض الفرق الكامل)</string>
     <string name="m3_translate_show_original_desc">الإيقاف يعرض الترجمة فقط. إبقاء الأصل يسهّل مراجعة المصطلحات والشيفرة.</string>
     <string name="m3_translate_cache">ذاكرة الترجمة</string>
     <string name="m3_translate_cache_desc">%1$s في %2$d فقرة. تُعاد الترجمة استخدامها بين المستودعات.</string>
@@ -1258,7 +1254,6 @@
     <string name="m3_translate_test">اختبار الخدمة</string>
     <string name="m3_translate_test_ok">استجابت الخدمة.</string>
     <string name="m3_translate_test_failed">فشل الاختبار: %1$s</string>
-    <string name="m3_translate_need_setup">اضبط الترجمة أولًا.</string>
     <string name="m3_translate_failed_title">فشلت الترجمة</string>
     <string name="m3_translate_failed_hint">تحقق من المحرك في «الإعدادات ← ترجمة README» ومن تنزيل النموذج المحلي.</string>
     <string name="m3_translate_needs_model">نزّل النموذج المحلي أولاً: الإعدادات ← ترجمة README.</string>

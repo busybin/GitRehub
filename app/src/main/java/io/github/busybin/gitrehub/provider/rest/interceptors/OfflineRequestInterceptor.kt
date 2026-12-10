@@ -26,11 +26,15 @@ import java.io.IOException
 class OfflineRequestInterceptor(
     private val isOnline: () -> Boolean = { OfflineStatus.isOnline },
     private val enabled: () -> Boolean = { OfflinePrefs.isEnabled },
+    /** True for the cache-only client: same behaviour, but the enabled gate never applies. */
+    private val forceCacheOnly: Boolean = false,
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        if (request.method != "GET" || !enabled()) return chain.proceed(request)
+        // A forced cache-only client has a never-touch-the-network contract; the enabled gate
+        // must not silently turn it back into a real client when offline snapshots are off.
+        if (request.method != "GET" || (!forceCacheOnly && !enabled())) return chain.proceed(request)
 
         if (!isOnline()) return chain.proceed(cacheOnly(request))
 

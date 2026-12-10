@@ -47,9 +47,15 @@ class MainComposeActivity : ComponentActivity() {
      * so only allow-listed content routes are honoured (see [Routes.isExternalRoute]); anything
      * else is dropped here instead of being navigated to.
      */
-    private fun trustedRoute(intent: Intent?): String? =
-        intent?.getStringExtra(SchemeParser.EXTRA_NAVIGATE)
+    private fun trustedRoute(intent: Intent?): String? {
+        val route = intent?.getStringExtra(SchemeParser.EXTRA_NAVIGATE)
             ?.takeIf { Routes.isExternalRoute(it) }
+        // Consume it: a recreated activity must not replay the same external route onto the
+        // restored nav stack. FaApp's saveable consumed-flag is the second line of defence
+        // for process death, where the system hands back the original intent extras anyway.
+        intent?.removeExtra(SchemeParser.EXTRA_NAVIGATE)
+        return route
+    }
 
     /**
      * Coming back from the lock screen is exactly when the "offline" banner used to get stuck: the

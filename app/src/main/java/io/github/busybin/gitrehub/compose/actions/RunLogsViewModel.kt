@@ -20,19 +20,25 @@ class RunLogsViewModel : ViewModel() {
 
     private var key = ""
 
+    /** Bumped per load; a superseded run's late log answer is dropped. */
+    private var generation = 0
+
     fun load(owner: String, repo: String, runId: Long, force: Boolean = false) {
         val newKey = "$owner/$repo/$runId"
         if (!force && key == newKey && _state.value is LoadState.Ready) return
         key = newKey
+        val gen = ++generation
         _state.value = LoadState.Loading
         viewModelScope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) { Actions.logs(owner, repo, runId) }
             }
-            _state.value = result.fold(
-                onSuccess = { LoadState.Ready(it) },
-                onFailure = { LoadState.Failure(it.toUiText(), it) },
-            )
+            if (gen == generation) {
+                _state.value = result.fold(
+                    onSuccess = { LoadState.Ready(it) },
+                    onFailure = { LoadState.Failure(it.toUiText(), it) },
+                )
+            }
         }
     }
 }

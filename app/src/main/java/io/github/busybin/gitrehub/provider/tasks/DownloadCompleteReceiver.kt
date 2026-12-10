@@ -67,14 +67,27 @@ class DownloadCompleteReceiver : BroadcastReceiver() {
     }
 
     private fun notifyDone(context: Context, manager: DownloadManager, id: Long, title: String, mime: String?) {
+        // COLUMN_TITLE is the requested name; on a "keep both" clash DownloadManager actually
+        // stored "<name>-1.ext", so point the text (and type guess) at the stored display name.
+        val displayName = runCatching {
+            manager.query(DownloadManager.Query().setFilterById(id))?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_DISPLAY_NAME))
+                        ?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+        val stored = displayName ?: title
         // Show the public Downloads path, not DownloadManager's file:// URI.
-        val location = "${Environment.DIRECTORY_DOWNLOADS}/$title"
+        val location = "${Environment.DIRECTORY_DOWNLOADS}/$stored"
         DownloadNotifications.post(
             context = context,
             id = DownloadNotifications.id(id),
             title = context.getString(R.string.m3_download_done_title),
             text = context.getString(R.string.m3_download_done_message, location),
-            tap = tapIntent(context, manager, id, title, mime),
+            tap = tapIntent(context, manager, id, stored, mime),
         )
     }
 

@@ -161,7 +161,6 @@
     <string name="m3_feed_all_filtered">这一页的动态都被筛选条件挡住了</string>
     <string name="m3_feed_all_filtered_hint">点顶栏的漏斗图标可以调整或清除筛选，也可以用上面的「显示全部」</string>
     <string name="m3_mark_all_read">全部标为已读</string>
-    <string name="m3_read_pill">已读</string>
 
     <!-- event verbs -->
     <string name="m3_verb_new">有新动态</string>
@@ -266,7 +265,6 @@
     <string name="m3_no_tags">没有标签</string>
     <string name="m3_protected">受保护</string>
     <string name="m3_default_pill">默认</string>
-    <string name="m3_default_branch">默认分支</string>
     <string name="m3_dir_empty">这个目录是空的</string>
     <string name="m3_symlink">链接</string>
     <string name="m3_browser">浏览器</string>
@@ -968,7 +966,6 @@ github 不给第三方客户端推送通道，所以这是真的轮询：最短 
     <string name="m3_code_search">搜代码</string>
     <string name="m3_code_search_hint">在这个仓库里搜内容</string>
     <string name="m3_code_search_empty">没有匹配的代码。</string>
-    <string name="m3_search_action">搜索</string>
     <string name="m3_repo_edit">编辑仓库</string>
     <string name="m3_repo_edit_saved">仓库已更新</string>
     <string name="m3_repo_description">描述</string>
@@ -1105,11 +1102,8 @@ github 不给第三方客户端推送通道，所以这是真的轮询：最短 
     <string name="m3_pack_saved">已保存 %1$s · %2$s</string>
     <string name="m3_pack_stats">%1$d 个文件 · %2$d 条 Issue/PR</string>
     <string name="m3_pack_skipped">跳过 %1$d 个文件（二进制或超过 2 MB）</string>
-    <string name="m3_pack_include_code">同时保存源代码</string>
-    <string name="m3_pack_include_code_hint">仅文本文件，单个不超过 2 MB。</string>
     <string name="m3_pack_estimating">正在估算大小…</string>
     <string name="m3_pack_estimate">约 %1$s · %2$d 个文件</string>
-    <string name="m3_pack_estimate_failed">无法估算文件树大小。</string>
     <string name="m3_pack_start">立即保存</string>
     <string name="m3_pack_update">更新</string>
     <string name="m3_pack_remove">删除离线副本</string>
@@ -1228,6 +1222,8 @@ github 不给第三方客户端推送通道，所以这是真的轮询：最短 
     <string name="m3_translate_api_key">API Key</string>
     <string name="m3_translate_api_key_desc">加密保存在本机；本机服务不需要 Key 就留空。</string>
     <string name="m3_translate_key_save_failed">无法安全保存 API 密钥，应用重启后可能丢失；请检查存储空间后重试。</string>
+    <string name="m3_render_truncated">本文很长，这里只显示开头部分。打开 GitHub 查看完整内容。</string>
+    <string name="m3_diff_more_lines">…还有 %1$d 行（在 GitHub 查看完整差异）</string>
     <string name="m3_translate_show_original_desc">关掉就只显示译文。保留原文便于对照术语和代码。</string>
     <string name="m3_translate_cache">翻译缓存</string>
     <string name="m3_translate_cache_desc">已缓存 %1$s，共 %2$d 段。跨仓库复用。</string>
@@ -1237,7 +1233,6 @@ github 不给第三方客户端推送通道，所以这是真的轮询：最短 
     <string name="m3_translate_test">测试服务</string>
     <string name="m3_translate_test_ok">服务有响应。</string>
     <string name="m3_translate_test_failed">测试失败：%1$s</string>
-    <string name="m3_translate_need_setup">先把翻译配置好。</string>
     <string name="m3_translate_failed_title">翻译失败</string>
     <string name="m3_translate_failed_hint">请到「设置 → README 翻译」检查引擎，并确认本机模型已下载。</string>
     <string name="m3_translate_needs_model">请先下载本机模型：设置 → README 翻译。</string>

@@ -125,11 +125,28 @@ class PreTagHandler(
             if (c == '&') {
                 val semi = text.indexOf(';', i + 1)
                 if (semi > i + 1 && semi - i <= 10) {
-                    val plain = HTML_ESCAPES[text.substring(i, semi + 1)]
+                    val entity = text.substring(i, semi + 1)
+                    val plain = HTML_ESCAPES[entity]
                     if (plain != null) {
                         out.append(plain)
                         i = semi + 1
                         continue
+                    }
+                    // Named entities beyond the small table stay literal, but numeric ones
+                    // (&#39; &#x27;) are unambiguous: decode them to their code point. A code
+                    // sample showing &#39; must display (and copy) an apostrophe, not the
+                    // entity text.
+                    if (entity.startsWith("&#")) {
+                        val code = if (entity.length > 3 && (entity[2] == 'x' || entity[2] == 'X')) {
+                            entity.substring(3, entity.length - 1).toIntOrNull(16)
+                        } else {
+                            entity.substring(2, entity.length - 1).toIntOrNull()
+                        }
+                        if (code != null && code in 1..0x10FFFF) {
+                            out.appendCodePoint(code)
+                            i = semi + 1
+                            continue
+                        }
                     }
                 }
             }
@@ -142,7 +159,8 @@ class PreTagHandler(
     private companion object {
         val CLASS = Regex("""(?:language|lang|highlight-source)-([A-Za-z0-9+#]+)""")
         val HTML_ESCAPES = mapOf(
-            "&nbsp;" to "\u00A0", "&amp;" to "&", "&quot;" to "\"", "&lt;" to "<", "&gt;" to ">",
+            "&nbsp;" to "\u00A0", "&amp;" to "&", "&quot;" to "\"", "&apos;" to "'", "&copy;" to "©",
+            "&lt;" to "<", "&gt;" to ">",
             "&cent;" to "¢", "&sect;" to "§", "&ldquo;" to "“", "&rdquo;" to "”",
             "&lsquo;" to "‘", "&rsquo;" to "’", "&ndash;" to "–", "&mdash;" to "—",
             "&horbar;" to "―",

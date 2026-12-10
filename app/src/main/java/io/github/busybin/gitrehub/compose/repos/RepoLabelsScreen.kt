@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,6 +68,7 @@ fun RepoLabelsScreen(owner: String, repo: String) {
     var reload by remember { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<Label?>(null) }
     var creating by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<UiText?>(null) }
     val context = LocalContext.current
 
@@ -135,21 +137,28 @@ fun RepoLabelsScreen(owner: String, repo: String) {
             onDismiss = { creating = false; editing = null },
             onDelete = {
                 val target = editing ?: return@LabelDialog
-                editing = null
+                if (saving) return@LabelDialog
+                saving = true
                 scope.launch {
                     val result = runCatching {
                         withContext(Dispatchers.IO) {
                             GitHubApi.deleteLabel(owner, repo, target.name.orEmpty())
                         }
                     }
+                    saving = false
                     message = result.exceptionOrNull()?.toUiText()
-                    reload++
+                    // Close only on success: closing first lost the dialog (and context) on
+                    // any failure, with only a toast to show for it.
+                    if (result.isSuccess) {
+                        editing = null
+                        reload++
+                    }
                 }
             },
             onSave = { name, color, description ->
+                if (saving) return@LabelDialog
                 val original = editing?.name
-                creating = false
-                editing = null
+                saving = true
                 scope.launch {
                     val result = runCatching {
                         withContext(Dispatchers.IO) {
@@ -160,8 +169,13 @@ fun RepoLabelsScreen(owner: String, repo: String) {
                             }
                         }
                     }
+                    saving = false
                     message = result.exceptionOrNull()?.toUiText()
-                    reload++
+                    if (result.isSuccess) {
+                        creating = false
+                        editing = null
+                        reload++
+                    }
                 }
             },
         )
@@ -175,9 +189,9 @@ private fun LabelDialog(
     onDelete: () -> Unit,
     onSave: (name: String, color: String, description: String?) -> Unit,
 ) {
-    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
-    var color by remember { mutableStateOf(initial?.color?.let { "#$it" } ?: "#1F6FEB") }
-    var description by remember { mutableStateOf(initial?.description.orEmpty()) }
+    var name by rememberSaveable(initial) { mutableStateOf(initial?.name.orEmpty()) }
+    var color by rememberSaveable(initial) { mutableStateOf(initial?.color?.let { "#$it" } ?: "#1F6FEB") }
+    var description by rememberSaveable(initial) { mutableStateOf(initial?.description.orEmpty()) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     if (confirmDelete) {

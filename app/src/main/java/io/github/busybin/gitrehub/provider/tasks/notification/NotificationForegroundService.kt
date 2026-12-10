@@ -26,6 +26,11 @@ import io.github.busybin.gitrehub.helper.ParseDateFormat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import io.github.busybin.gitrehub.core.auth.TokenStore
+import io.github.busybin.gitrehub.core.net.GitHubApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -115,16 +120,27 @@ class NotificationForegroundService : Service() {
             }
             previousUnread[inbox.login] = ids
         }
-        val live = inboxes.map { it.login }.toSet()
-        previousUnread.keys.retainAll(live)
-        baselined.retainAll(live)
+        // An account whose inbox failed this round keeps its baseline: dropping it made the
+        // next successful round re-baseline and silently swallow everything new meanwhile.
+        // Accounts actually gone (neither answered nor failed) still prune.
+        val keep = inboxes.map { it.login }.toSet() + round.failed
+        previousUnread.keys.retainAll(keep)
+        baselined.retainAll(keep)
         // Threads read in the app or on the web must lose their shade rows here too; only the
         // interval job pruned them, so foreground mode accumulated read rows forever.
         pruneStale(inboxes, round.failed)
         if (fresh.isNotEmpty()) {
             val distinct = fresh.distinctBy { it.second.numericId }.take(5)
             notifyNew(distinct, total)
-            NotifiedThreads.remember(fresh.map { it.second.numericId })
+            // Remember only what was actually posted. Marking the whole fresh batch shown
+            // (previousUnread already holds it) buried the overflow beyond the 5-cap: after
+            // quiet hours those threads would never surface again. Unposted ones stay out of
+            // previousUnread so the next round treats them as fresh and posts the next batch.
+            val postedIds = distinct.mapTo(HashSet()) { it.second.numericId }
+            NotifiedThreads.remember(postedIds)
+            fresh.filter { it.second.numericId !in postedIds }.forEach { (login, thread) ->
+                previousUnread[login] = previousUnread[login].orEmpty() - thread.numericId
+            }
         }
         updatePersistent(total)
     }
@@ -150,12 +166,25 @@ class NotificationForegroundService : Service() {
         }
     }
 
-    private fun notifyNew(items: List<Pair<String, Notification>>, unreadTotal: Int) {
+    private suspend fun notifyNew(items: List<Pair<String, Notification>>, unreadTotal: Int) {
+        // Mirror the interval job: attach the latest comment so the row shows content, not
+        // just a title (foreground mode is the high-frequency one). The batch is at most
+        // five; a failed fetch simply keeps the title-only form.
+        val pending = coroutineScope {
+            items.map { (login, thread) ->
+                async(Dispatchers.IO) {
+                    val comment = thread.subject?.latestCommentUrl?.let { url ->
+                        runCatching {
+                            GitHubApi.commentAt(url, token = TokenStore.tokenFor(login))
+                        }.getOrNull()
+                    }
+                    NotificationPoster.Pending(thread, comment, login)
+                }
+            }.awaitAll()
+        }
         NotificationPoster.post(
             context = this,
-            items = items.map { (login, thread) ->
-                NotificationPoster.Pending(thread, login = login)
-            },
+            items = pending,
             unreadTotal = unreadTotal,
             contentIntent = { entry ->
                 PendingIntent.getService(

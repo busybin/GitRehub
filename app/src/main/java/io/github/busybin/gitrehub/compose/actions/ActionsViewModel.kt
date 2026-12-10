@@ -51,18 +51,28 @@ class ActionsViewModel : PagedViewModel<WorkflowRun>() {
 
     private val requestedJobs = mutableSetOf<Long>()
 
+    /** Bumped by [setup]: jobs/workflows of the previous repository must not land on the new one. */
+    private var generation = 0
+
     fun setup(owner: String, repo: String) {
         if (this.owner == owner && this.repo == repo) return
         this.owner = owner
         this.repo = repo
+        val gen = ++generation
+        _jobs.value = emptyMap()
+        requestedJobs.clear()
+        _canWrite.value = false
+        _defaultBranch.value = "main"
         loadWorkflows()
         refresh()
         viewModelScope.launch {
             val info = runCatching {
                 withContext(Dispatchers.IO) { GitHubApi.repo(owner, repo) }
             }.getOrNull() ?: return@launch
-            _canWrite.value = info.permissions?.canWrite == true
-            _defaultBranch.value = info.defaultBranch ?: "main"
+            if (gen == generation) {
+                _canWrite.value = info.permissions?.canWrite == true
+                _defaultBranch.value = info.defaultBranch ?: "main"
+            }
         }
     }
 
@@ -140,14 +150,22 @@ class ActionsViewModel : PagedViewModel<WorkflowRun>() {
     }
 
     private fun loadWorkflows() {
-        viewModelScope.launchLoad({ _workflows.value = it }) { Actions.workflows(owner, repo) }
+        val gen = generation
+        val o = owner
+        val r = repo
+        viewModelScope.launchLoad({ if (gen == generation) _workflows.value = it }) { Actions.workflows(o, r) }
     }
 
     /** Jobs (and their steps) of one run; N calls at most, kept for the lifetime of the screen. */
     fun loadJobs(runId: Long, force: Boolean = false) {
         if (!force && !requestedJobs.add(runId)) return
-        viewModelScope.launchLoad({ state -> _jobs.update { it + (runId to state) } }) {
-            Actions.jobs(owner, repo, runId)
+        val gen = generation
+        val o = owner
+        val r = repo
+        viewModelScope.launchLoad({ state ->
+            if (gen == generation) _jobs.update { it + (runId to state) }
+        }) {
+            Actions.jobs(o, r, runId)
         }
     }
 }

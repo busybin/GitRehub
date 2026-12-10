@@ -68,6 +68,21 @@ class DrawableGetter(
     private companion object {
         const val MAX_HEIGHT_FACTOR = 4L
         /**
+         * Decoded bytes held per document (per TextView), keyed weakly so a discarded page
+         * releases its accounting with the view. 128 MiB matches the Coil memory cache bound
+         * but counts the bitmaps spans keep strongly, which the cache bound cannot see.
+         */
+        private val DECODE_BUDGETS =
+            java.util.Collections.synchronizedMap(
+                java.util.WeakHashMap<TextView, java.util.concurrent.atomic.AtomicLong>()
+            )
+        private const val DECODE_BUDGET_BYTES = 128L * 1024 * 1024
+
+        private fun budgetFor(view: TextView): java.util.concurrent.atomic.AtomicLong =
+            synchronized(DECODE_BUDGETS) {
+                DECODE_BUDGETS.getOrPut(view) { java.util.concurrent.atomic.AtomicLong(0L) }
+            }
+        /**
          * Probe pool. Four is enough to saturate a page of badges without opening dozens of sockets
          * at once; the queue absorbs a large README.
          */
@@ -93,11 +108,15 @@ class DrawableGetter(
         // used to start forty threads, each holding the text view for up to the probe timeout.
         PROBES.execute {
             val probe = SvgProbeCache.probe(url)
-            textView.post {
+            // Re-acquire through the weak target instead of capturing the TextView in the queued
+            // task: a long probe queue otherwise pins the whole Activity until every queued
+            // probe has run.
+            val view = target.get() ?: return@execute
+            view.post {
                 if (probe.isSvg) {
-                    enqueueVector(url, textView, slot, probe.size)
+                    enqueueVector(url, view, slot, probe.size)
                 } else {
-                    enqueue(url, textView, slot, requestedSize(textView) ?: rasterSize, kind = Kind.RASTER)
+                    enqueue(url, view, slot, requestedSize(view) ?: rasterSize, kind = Kind.RASTER)
                 }
             }
         }
@@ -180,13 +199,39 @@ class DrawableGetter(
         size: Size?,
         kind: Kind,
     ) {
+        // Per-document decode budget: spans keep their decoded bitmaps alive for the life of
+        // the text, and Coil's cache bound does not limit that. Reserve the requested pixels
+        // up front; the terminal callback swaps the reservation for the actual decoded size
+        // (or releases it on failure). Over budget, the slot keeps its placeholder.
+        var reserved = 0L
+        if (size != null && size.width != Dimension.Undefined && size.height != Dimension.Undefined) {
+            val estimate = size.width.toLong() * size.height.toLong() * 4L
+            val budget = budgetFor(textView)
+            if (budget.get() + estimate > DECODE_BUDGET_BYTES) {
+                applyFailure(slot, textView)
+                return
+            }
+            budget.addAndGet(estimate)
+            reserved = estimate
+        }
+        val budget = if (reserved > 0L) budgetFor(textView) else null
         val builder = ImageRequest.Builder(textView.context)
             .data(url)
             // Animated GIFs cannot be drawn on a hardware canvas.
             .allowHardware(false)
             .target(
-                onSuccess = { picture -> applyImage(slot, textView, picture, kind) },
-                onError = { applyFailure(slot, textView) },
+                onSuccess = { picture ->
+                    if (budget != null) {
+                        val actual = picture.intrinsicWidth.coerceAtLeast(0).toLong() *
+                            picture.intrinsicHeight.coerceAtLeast(0).toLong() * 4L
+                        budget.addAndGet(actual - reserved)
+                    }
+                    applyImage(slot, textView, picture, kind)
+                },
+                onError = {
+                    budget?.addAndGet(-reserved)
+                    applyFailure(slot, textView)
+                },
             )
         if (size != null) builder.size(size)
         textView.context.imageLoader.enqueue(builder.build())

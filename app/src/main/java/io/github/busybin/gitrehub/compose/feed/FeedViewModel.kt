@@ -34,7 +34,7 @@ class FeedViewModel : PagedViewModel<Event>() {
     override fun itemKey(item: Event): Any? = item.id.takeIf { it != 0L }
 
     private var login: String? = null
-    private val seenIds = mutableSetOf<Long>()
+    private val seenIds = mutableSetOf<Any>()
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
@@ -104,7 +104,10 @@ class FeedViewModel : PagedViewModel<Event>() {
             emptyList()
         }
 
-        val merged = mergeFeedEvents(events, interactions + watches).filter { seenIds.add(it.id) }
+        // Events without an id (id == 0) used to collapse to the first one only; key those
+        // by content hash so distinct rows survive while true repeats still dedupe.
+        val merged = mergeFeedEvents(events, interactions + watches)
+            .filter { event -> seenIds.add(if (event.id != 0L) event.id else "id0:${event.hashCode()}") }
 
         if (page == 1) {
             _interactionsLoaded.value = interactions.isNotEmpty() || watches.isNotEmpty()

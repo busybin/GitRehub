@@ -18,11 +18,15 @@ class CompareViewModel : ViewModel() {
 
     private var key = ""
 
+    /** Bumped per load; a superseded comparison's late answer is dropped. */
+    private var generation = 0
+
     fun load(owner: String, repo: String, base: String, head: String) {
         val newKey = "$owner/$repo/$base...$head"
         if (newKey == key && _state.value is LoadState.Ready) return
         key = newKey
-        viewModelScope.launchLoad({ _state.value = it }) {
+        val gen = ++generation
+        viewModelScope.launchLoad({ if (gen == generation) _state.value = it }) {
             GitHubApi.compare(owner, repo, base, head)
         }
     }

@@ -25,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,9 +52,9 @@ fun NewDiscussionScreen(owner: String, repo: String, onCreated: (Int) -> Unit) {
     val error by vm.error.collectAsStateWithLifecycle()
     val created by vm.created.collectAsStateWithLifecycle()
 
-    var title by remember { mutableStateOf("") }
-    var body by remember { mutableStateOf("") }
-    var categoryId by remember { mutableStateOf<String?>(null) }
+    var title by rememberSaveable { mutableStateOf("") }
+    var body by rememberSaveable { mutableStateOf("") }
+    var categoryId by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(owner, repo) { vm.load(owner, repo) }
     // First category is a sensible default, like the web form.

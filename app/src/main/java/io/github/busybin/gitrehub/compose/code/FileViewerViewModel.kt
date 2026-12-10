@@ -41,12 +41,15 @@ class FileViewerViewModel : ViewModel() {
     val state: StateFlow<LoadState<FileContent>> = _state.asStateFlow()
 
     private var key: String = ""
+    /** Bumped per [load]; a superseded fetch must not overwrite the file now on screen. */
+    private var generation = 0
 
     fun load(owner: String, repo: String, path: String, ref: String?, force: Boolean = false) {
         val newKey = "$owner/$repo/$path@$ref"
         if (!force && newKey == key && _state.value is LoadState.Ready) return
         key = newKey
-        viewModelScope.launchLoad({ _state.value = it }) { fetch(owner, repo, path, ref) }
+        val gen = ++generation
+        viewModelScope.launchLoad({ if (gen == generation) _state.value = it }) { fetch(owner, repo, path, ref) }
     }
 
     private suspend fun fetch(owner: String, repo: String, path: String, ref: String?): FileContent {

@@ -32,11 +32,12 @@ class NotificationReplyReceiver : BroadcastReceiver() {
         // The PendingIntent is mutable (RemoteInput requires it), so a notification listener can
         // rewrite these extras. Without the MAC it could post a comment on any thread as this user.
         if (!NotificationActions.ReplyAuth.verify(intent, owner, repo, number, login)) return
-        // The thread must still belong to the account that is signed in now: after a switch or a
-        // removal the old notification must not post under the new account's token.
-        val current = TokenStore.current() ?: return
-        if (login.isNullOrBlank() || !current.login.equals(login, ignoreCase = true)) return
-        val token = current.token.takeIf { it.isNotBlank() } ?: return
+        // Post as the account the thread belongs to (its row was built with that login):
+        // requiring the signed-in account silently dropped replies to every other account's
+        // threads under multi-account polling. A removed account has no token and still drops,
+        // so a stale row can never post under whoever is signed in now.
+        if (login.isNullOrBlank()) return
+        val token = TokenStore.tokenFor(login)?.takeIf { it.isNotBlank() } ?: return
 
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {

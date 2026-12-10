@@ -2,11 +2,15 @@ package io.github.busybin.gitrehub.core.notify
 
 import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import androidx.core.app.NotificationCompat
 import io.github.busybin.gitrehub.R
 import io.github.busybin.gitrehub.core.model.Comment
 import io.github.busybin.gitrehub.core.model.Notification
+import io.github.busybin.gitrehub.compose.MainComposeActivity
+import io.github.busybin.gitrehub.compose.Routes
 import io.github.busybin.gitrehub.provider.markdown.MarkDownProvider
+import io.github.busybin.gitrehub.provider.scheme.SchemeParser
 import io.github.busybin.gitrehub.provider.tasks.notification.NotificationActions
 
 /**
@@ -64,7 +68,7 @@ object NotificationPoster {
             if (group.size > 1) {
                 manager.notify(
                     NotifyChannel.summaryId(channel),
-                    summary(context, channel, group.size, unreadTotal, contentIntent, group.first()),
+                    summary(context, channel, group.size, unreadTotal),
                 )
             }
         }
@@ -134,8 +138,6 @@ object NotificationPoster {
         channel: NotifyChannel,
         count: Int,
         unreadTotal: Int,
-        contentIntent: (Pending) -> PendingIntent,
-        any: Pending,
     ): android.app.Notification = NotificationCompat.Builder(context, channel.channelId)
         .setSmallIcon(R.drawable.ic_notification)
         .setContentTitle(context.getString(R.string.m3_section_notifications))
@@ -143,10 +145,30 @@ object NotificationPoster {
         .setGroup(channel.channelId)
         .setGroupSummary(true)
         .setAutoCancel(true)
-        .setContentIntent(contentIntent(any))
+        // The summary row opens the notifications center, not the group's first thread
+        // (which also marked that thread read and stranded the rest behind the summary).
+        .setContentIntent(centerIntent(context))
         // Launcher badge: Android shows at most a dot on most launchers, the number is launcher
         // dependent. Still the only standard way to hint at the count.
         .setNumber(unreadTotal)
         .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
         .build()
+
+    /** PendingIntent opening the notifications tab (the summary row's target). */
+    private fun centerIntent(context: Context): PendingIntent {
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setClass(context, MainComposeActivity::class.java)
+            putExtra(SchemeParser.EXTRA_NAVIGATE, Routes.NOTIFICATIONS)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        return PendingIntent.getActivity(
+            context,
+            CENTER_REQUEST,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private const val CENTER_REQUEST = 7091
 }

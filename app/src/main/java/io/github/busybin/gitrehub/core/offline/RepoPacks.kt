@@ -85,6 +85,16 @@ object RepoPacks {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     fun digest(account: String, owner: String, repo: String): String {
+        // Case-normalized: GitHub names are case-insensitive, and the same repository arriving
+        // via a deep link (original case) vs in-app routing (canonical case) must share one
+        // pack instead of storing two invisible copies.
+        val raw = "$account|${owner.lowercase()}/${repo.lowercase()}"
+        val bytes = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }.take(32)
+    }
+
+    /** Pre-normalization digest; [recover] migrates such directories to the current name. */
+    private fun legacyDigest(account: String, owner: String, repo: String): String {
         val raw = "$account|$owner/$repo"
         val bytes = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
         return bytes.joinToString("") { "%02x".format(it) }.take(32)
@@ -105,7 +115,10 @@ object RepoPacks {
         .sortedByDescending { it.syncedAt }
 
     fun get(account: String, owner: String, repo: String): RepoPackMeta? =
-        readIndex().firstOrNull { it.account == account && it.owner == owner && it.repo == repo }
+        readIndex().firstOrNull {
+            it.account == account && it.owner.equals(owner, ignoreCase = true) &&
+                it.repo.equals(repo, ignoreCase = true)
+        }
 
     fun totalBytes(account: String): Long = index(account).sumOf { it.bytes }
 
@@ -280,18 +293,23 @@ object RepoPacks {
             }
             runCatching { backup.deleteRecursively() }
             val next = (readIndex().filterNot {
-                it.account == meta.account && it.owner == meta.owner && it.repo == meta.repo
+                it.account == meta.account && it.owner.equals(meta.owner, ignoreCase = true) &&
+                    it.repo.equals(meta.repo, ignoreCase = true)
             } + meta).sortedByDescending { it.syncedAt }
             writeIndex(next, context)
         }
     }
 
     fun remove(context: Context, meta: RepoPackMeta) {
+        // First bar queued/running sync work for this pack: deleting files while the queue
+        // (or an in-flight stale check) still holds the task would simply resurrect it.
+        RepoPackSyncer.tombstone(meta.fullName)
         synchronized(lock) {
             deleteFiles(context, meta)
             writeIndex(
                 readIndex().filterNot {
-                    it.account == meta.account && it.owner == meta.owner && it.repo == meta.repo
+                    it.account == meta.account && it.owner.equals(meta.owner, ignoreCase = true) &&
+                        it.repo.equals(meta.repo, ignoreCase = true)
                 },
                 context,
             )
@@ -369,10 +387,48 @@ object RepoPacks {
             }.getOrNull()
         }.filter { meta ->
             known.none {
-                it.account == meta.account && it.owner == meta.owner && it.repo == meta.repo
+                it.account == meta.account && it.owner.equals(meta.owner, ignoreCase = true) &&
+                    it.repo.equals(meta.repo, ignoreCase = true)
             }
         }
         if (orphans.isNotEmpty()) writeIndex(known + orphans, context)
+        // Migrate pre-normalization directories to the current digest name; when both exist
+        // the legacy one is superseded by the newer pack and is deleted.
+        readIndex().forEach { meta ->
+            val legacy = File(root, legacyDigest(meta.account, meta.owner, meta.repo))
+            val current = File(root, digest(meta.account, meta.owner, meta.repo))
+            if (legacy.name == current.name || !legacy.exists()) return@forEach
+            if (!current.exists()) {
+                runCatching { legacy.renameTo(current) }
+            } else {
+                runCatching { legacy.deleteRecursively() }
+            }
+        }
+        // Audit published packs: a delete or quota trim killed mid-flight leaves the index
+        // pointing at a half-deleted directory. It lists in saved repos and opens empty, and
+        // isStale never repairs it because headSha still matches. Drop index + directory.
+        val indexed = readIndex()
+        val broken = indexed.filter { meta ->
+            val dir = File(root, digest(meta.account, meta.owner, meta.repo))
+            !dir.isDirectory || !isCompletePack(dir)
+        }
+        if (broken.isNotEmpty()) {
+            broken.forEach { meta ->
+                runCatching {
+                    File(root, digest(meta.account, meta.owner, meta.repo)).deleteRecursively()
+                }
+            }
+            writeIndex(indexed.filterNot { it in broken }, context)
+        }
+        // Archive temp files from a download killed with the process (`pack-<nanoTime>.zip` in
+        // cacheDir) have no owner after a restart; sweep them so they cannot pile up.
+        runCatching {
+            context.cacheDir.listFiles()?.forEach { file ->
+                if (file.isFile && file.name.startsWith("pack-") && file.name.endsWith(".zip")) {
+                    file.delete()
+                }
+            }
+        }
     }
 
     /** Atomic text write: temp file in the same directory, then rename over the target. */

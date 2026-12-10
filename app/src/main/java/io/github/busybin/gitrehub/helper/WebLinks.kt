@@ -39,13 +39,16 @@ object WebLinks {
      */
     fun resolve(baseUrl: String?, url: String?): String? {
         if (url.isNullOrBlank()) return url
+        // Attribute values occasionally carry stray padding (" https://…"): a leading space
+        // makes isAbsolute bail and the URL gets glued onto the base as a broken relative path.
+        val clean = url.trim()
         // Protocol-relative URLs (`//cdn.example.com/badge.png`) are "absolute" for the
         // isAbsolute check but nothing downstream can fetch them scheme-less (Coil needs an
         // HttpUrl, the probe dies on a malformed URL, clicks match no handler). Give them https.
-        if (url.startsWith("//")) return "https:$url"
-        if (isAbsolute(url)) return url
-        if (url.startsWith("/")) return "https://github.com$url"
-        val base = baseUrl?.takeIf { it.isNotBlank() } ?: return url
-        return base.trimEnd('/') + "/" + url.removePrefix("./")
+        if (clean.startsWith("//")) return "https:$clean"
+        if (isAbsolute(clean)) return clean
+        if (clean.startsWith("/")) return "https://github.com$clean"
+        val base = baseUrl?.takeIf { it.isNotBlank() } ?: return clean
+        return base.trimEnd('/') + "/" + clean.removePrefix("./")
     }
 }

@@ -368,9 +368,16 @@ fun IssueDetailScreen(
                                 )
                                 TextButton(
                                     onClick = {
+                                        // Items before the rows: title, state, actions, body,
+                                        // comments header (5), plus the conditional offline
+                                        // banner / checks / auto-merge rows. Count them instead
+                                        // of hard-coding, the offset was off by up to 3.
+                                        val headerItems = 5 +
+                                            (if (data.localOnly) 1 else 0) +
+                                            (if (pr != null && data.checks.isNotEmpty()) 1 else 0) +
+                                            (if (pr != null && data.autoMerge != null) 1 else 0)
                                         scope.launch {
-                                            // title, state, actions, body, header -> first comment
-                                            listState.animateScrollToItem(5 + firstUnread)
+                                            listState.animateScrollToItem(headerItems + firstUnread)
                                         }
                                     },
                                 ) {

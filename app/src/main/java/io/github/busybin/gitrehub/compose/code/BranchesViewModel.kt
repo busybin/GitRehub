@@ -50,8 +50,13 @@ class BranchesViewModel : PagedViewModel<RefItem>() {
         // Only the branch list marks the default branch. A failure must not kill the screen, and is
         // cached too so an unreachable repo() is not retried on every page.
         if (kind == RefKind.BRANCH && !defaultBranchLoaded) {
-            defaultBranch = runCatching { GitHubApi.repo(owner, repo).defaultBranch }.getOrNull()
-            defaultBranchLoaded = true
+            val fetched = runCatching { GitHubApi.repo(owner, repo).defaultBranch }.getOrNull()
+            if (fetched != null) {
+                defaultBranch = fetched
+                defaultBranchLoaded = true
+            }
+            // Failure leaves the flag clear so a later page fetch retries; marking it loaded
+            // on failure hid the default-branch marker for the whole session.
         }
         return when (kind) {
             RefKind.BRANCH -> {

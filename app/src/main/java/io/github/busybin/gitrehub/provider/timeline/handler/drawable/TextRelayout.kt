@@ -28,31 +28,27 @@ internal object TextRelayout {
      */
     private const val COALESCE_MS = 120L
 
-    private val pending = java.util.Collections.newSetFromMap(
-        java.util.WeakHashMap<TextView, Boolean>(),
+    private val pending = java.util.Collections.synchronizedMap(
+        java.util.WeakHashMap<TextView, Runnable>(),
     )
 
-    /** Asks for one re-layout of [textView]; concurrent callers share the pass. */
-    fun request(textView: TextView) {
-        synchronized(pending) {
-            if (!pending.add(textView)) return
-        }
-        schedule(textView)
-    }
-
     /**
-     * Runs the pass, but if more images arrived while it was pending, lays out again once rather
-     * than once per image. Two passes is the practical ceiling: the stream ends, the second pass
-     * settles the document.
+     * Asks for one re-layout of [textView]. Each arrival re-arms the same task, so the pass
+     * runs [COALESCE_MS] after the stream goes quiet — a sliding window, not one layout per
+     * fixed window when images trickle in steadily.
      */
-    private fun schedule(textView: TextView) {
-        textView.postDelayed({
-            synchronized(pending) { pending.remove(textView) }
-            textView.text = textView.text
-            textView.invalidate()
-        }, COALESCE_MS)
+    fun request(textView: TextView) {
+        val task = synchronized(pending) {
+            pending.getOrPut(textView) {
+                Runnable {
+                    synchronized(pending) { pending.remove(textView) }
+                    textView.text = textView.text
+                    textView.invalidate()
+                }
+            }
+        }
+        textView.removeCallbacks(task)
+        textView.postDelayed(task, COALESCE_MS)
     }
-
-    /** Visible for tests: forget every scheduled view. */
     fun clear() = synchronized(pending) { pending.clear() }
 }

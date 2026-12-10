@@ -47,10 +47,14 @@ class NewIssueViewModel : ViewModel() {
 
     private var key: String = ""
 
+    /** Bumped per [load]; options of the previous repository must not land on the new form. */
+    private var generation = 0
+
     fun load(owner: String, repo: String, force: Boolean = false) {
         val newKey = "$owner/$repo"
         if (!force && key == newKey && !_options.value.loading) return
         key = newKey
+        val gen = ++generation
         viewModelScope.launch {
             _options.value = _options.value.copy(loading = true, failed = false)
             val result = runCatching {
@@ -71,8 +75,10 @@ class NewIssueViewModel : ViewModel() {
                     )
                 }
             }
-            _options.value = result.getOrElse {
-                _options.value.copy(loading = false, failed = true)
+            if (gen == generation) {
+                _options.value = result.getOrElse {
+                    _options.value.copy(loading = false, failed = true)
+                }
             }
         }
     }
@@ -94,6 +100,7 @@ class NewIssueViewModel : ViewModel() {
         }
         _submitting.value = true
         _error.value = null
+        val gen = generation
         viewModelScope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
@@ -109,8 +116,10 @@ class NewIssueViewModel : ViewModel() {
                 }
             }
             _submitting.value = false
-            result.onSuccess { _created.value = it.number }
-                .onFailure { _error.value = it.writeError() }
+            if (gen == generation) {
+                result.onSuccess { _created.value = it.number }
+                    .onFailure { _error.value = it.writeError() }
+            }
         }
     }
 

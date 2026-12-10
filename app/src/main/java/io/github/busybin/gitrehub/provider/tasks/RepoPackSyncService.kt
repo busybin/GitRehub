@@ -41,11 +41,18 @@ class RepoPackSyncService : Service() {
         // right after a foreground-service start.
         startForegroundCompat(build(RepoPackSyncer.state.value))
         scope.launch {
+            var lastPostMs = 0L
             RepoPackSyncer.state.collect { state ->
                 if (!state.hasWork) {
                     stopSelf()
                     return@collect
                 }
+                // Blob workers report per finished file; rebuilding + re-notifying the shade
+                // for every single one (thousands per pack) just burns IPC. Cap the rate —
+                // the terminal update (hasWork=false) is never throttled.
+                val now = System.currentTimeMillis()
+                if (now - lastPostMs < NOTIFY_THROTTLE_MS) return@collect
+                lastPostMs = now
                 notify(build(state))
             }
         }
@@ -179,6 +186,7 @@ class RepoPackSyncService : Service() {
         private const val REQUEST_OPEN = 0x6302
         private const val REQUEST_CANCEL = 0x6303
         private const val ACTION_CANCEL = "io.github.busybin.gitrehub.CANCEL_PACK_SYNC"
+        private const val NOTIFY_THROTTLE_MS = 250L
 
         fun start(context: Context) {
             val intent = Intent(context, RepoPackSyncService::class.java)

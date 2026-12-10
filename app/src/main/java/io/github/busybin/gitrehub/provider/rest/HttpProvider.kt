@@ -87,7 +87,7 @@ object HttpProvider {
         for (inter in interceptor) {
             client.addInterceptor(inter)
         }
-        client.addInterceptor(OfflineRequestInterceptor(isOnline = { false }))
+        client.addInterceptor(OfflineRequestInterceptor(isOnline = { false }, forceCacheOnly = true))
         return client.build()
     }
 }

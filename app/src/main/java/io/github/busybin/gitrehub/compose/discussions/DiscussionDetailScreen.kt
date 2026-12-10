@@ -73,10 +73,11 @@ fun DiscussionDetailScreen(
     number: Int,
     onOpenUser: (String) -> Unit = {},
 ) {
-    val vm: DiscussionDetailViewModel = viewModel()
+    val vm: DiscussionDetailViewModel = viewModel(key = "$owner/$repo#$number")
     val state by vm.state.collectAsStateWithLifecycle()
     val comments by vm.comments.collectAsStateWithLifecycle()
     val commentsLoadingMore by vm.commentsLoadingMore.collectAsStateWithLifecycle()
+    val commentsError by vm.commentsError.collectAsStateWithLifecycle()
     val commentsHasMore by vm.commentsHasMore.collectAsStateWithLifecycle()
     val commentsRefreshing by vm.commentsRefreshing.collectAsStateWithLifecycle()
     val answer by vm.answer.collectAsStateWithLifecycle()
@@ -162,6 +163,18 @@ fun DiscussionDetailScreen(
                         }
                     }
 
+                    if (commentsError != null) {
+                        item(key = "comments-error") {
+                            Box(
+                                Modifier.fillMaxWidth().padding(16.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                TextButton(onClick = { vm.loadMoreComments() }) {
+                                    Text(stringResource(R.string.m3_load_more_failed))
+                                }
+                            }
+                        }
+                    }
                     if (commentsLoadingMore) {
                         item(key = "comments-more") {
                             Box(

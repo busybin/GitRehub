@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,6 +63,7 @@ fun RepoMilestonesScreen(owner: String, repo: String) {
     var reload by remember { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<Milestone?>(null) }
     var creating by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<UiText?>(null) }
     val context = LocalContext.current
 
@@ -127,19 +129,24 @@ fun RepoMilestonesScreen(owner: String, repo: String) {
             onDismiss = { creating = false; editing = null },
             onDelete = {
                 val target = editing ?: return@MilestoneDialog
-                editing = null
+                if (saving) return@MilestoneDialog
+                saving = true
                 scope.launch {
                     val result = runCatching {
                         withContext(Dispatchers.IO) { GitHubApi.deleteMilestone(owner, repo, target.number) }
                     }
+                    saving = false
                     message = result.exceptionOrNull()?.toUiText()
-                    reload++
+                    if (result.isSuccess) {
+                        editing = null
+                        reload++
+                    }
                 }
             },
             onSave = { title, description, closed ->
+                if (saving) return@MilestoneDialog
                 val original = editing
-                creating = false
-                editing = null
+                saving = true
                 scope.launch {
                     val result = runCatching {
                         withContext(Dispatchers.IO) {
@@ -153,8 +160,13 @@ fun RepoMilestonesScreen(owner: String, repo: String) {
                             }
                         }
                     }
+                    saving = false
                     message = result.exceptionOrNull()?.toUiText()
-                    reload++
+                    if (result.isSuccess) {
+                        creating = false
+                        editing = null
+                        reload++
+                    }
                 }
             },
         )
@@ -168,9 +180,9 @@ private fun MilestoneDialog(
     onDelete: () -> Unit,
     onSave: (title: String, description: String?, closed: Boolean) -> Unit,
 ) {
-    var title by remember { mutableStateOf(initial?.title.orEmpty()) }
-    var description by remember { mutableStateOf(initial?.description.orEmpty()) }
-    var closed by remember { mutableStateOf(initial?.state == "closed") }
+    var title by rememberSaveable(initial) { mutableStateOf(initial?.title.orEmpty()) }
+    var description by rememberSaveable(initial) { mutableStateOf(initial?.description.orEmpty()) }
+    var closed by rememberSaveable(initial) { mutableStateOf(initial?.state == "closed") }
     var confirmDelete by remember { mutableStateOf(false) }
 
     if (confirmDelete) {

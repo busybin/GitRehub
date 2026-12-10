@@ -27,7 +27,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,10 +40,9 @@ import androidx.compose.ui.unit.dp
 import io.github.busybin.gitrehub.R
 import io.github.busybin.gitrehub.compose.common.MetaText
 import io.github.busybin.gitrehub.core.model.SearchCode
-import io.github.busybin.gitrehub.core.net.GitHubApi
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.busybin.gitrehub.compose.common.LoadState
 
 /**
  * Code search scoped to one repository. GitHub's code search rejects a query without a `repo:`
@@ -58,27 +56,17 @@ fun CodeSearchScreen(
     onOpenFile: (String) -> Unit = {},
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<SearchCode>>(emptyList()) }
-    var loading by remember { mutableStateOf(false) }
-    var searched by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val vm: CodeSearchViewModel = viewModel()
+    val state by vm.state.collectAsStateWithLifecycle()
+    val searched by vm.searched.collectAsStateWithLifecycle()
+    val results: List<SearchCode> = (state as? LoadState.Ready)?.value.orEmpty()
+    val loading = searched && state is LoadState.Loading
+    val error = (state as? LoadState.Failure)?.cause?.let { it.message ?: it.javaClass.simpleName }
     val focus = LocalFocusManager.current
-    val scope = rememberCoroutineScope()
 
-    suspend fun runSearch() {
-        val text = query.trim()
-        if (text.isEmpty() || loading) return
-        loading = true
-        error = null
-        val outcome = runCatching {
-            withContext(Dispatchers.IO) {
-                GitHubApi.searchCode("repo:$owner/$repo $text", page = 1)
-            }
-        }
-        loading = false
-        searched = true
-        outcome.onSuccess { results = it.value.items }
-            .onFailure { error = it.message ?: it.javaClass.simpleName }
+    fun runSearch() {
+        focus.clearFocus()
+        vm.search(owner, repo, query)
     }
 
     Column(Modifier.fillMaxWidth().padding(14.dp)) {
@@ -90,10 +78,10 @@ fun CodeSearchScreen(
                 placeholder = { Text(stringResource(R.string.m3_code_search_hint)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                keyboardActions = KeyboardActions(onSearch = { runSearch() }),
             )
             Spacer(Modifier.width(8.dp))
-            Button(onClick = { focus.clearFocus(); scope.launch { runSearch() } }) {
+            Button(onClick = { runSearch() }) {
                 Text(stringResource(R.string.m3_search))
             }
         }

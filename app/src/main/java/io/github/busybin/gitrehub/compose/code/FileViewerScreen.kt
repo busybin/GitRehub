@@ -71,6 +71,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.SubcomposeAsyncImage
 import io.github.busybin.gitrehub.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import io.github.busybin.gitrehub.compose.common.AsyncContent
 import io.github.busybin.gitrehub.compose.common.LocalTokens
 import io.github.busybin.gitrehub.compose.common.MarkdownText
@@ -312,8 +314,15 @@ fun FileViewerScreen(
                     val code = LocalCodePalette.current
                     val language = Syntax.languageOf(file.path)
                     val lines = remember(text) { splitLines(text) }
-                    val tokensByLine = remember(text, language) {
-                        tokenizeByLine(text, lines, language)
+                    // Tokenizing a whole file on the main thread froze the first frame on
+                    // large files; compute it on IO and paint plain until it lands.
+                    var tokensByLine by remember(text, language) {
+                        mutableStateOf<Map<Int, List<Pair<IntRange, TokenKind>>>>(emptyMap())
+                    }
+                    LaunchedEffect(text, language) {
+                        tokensByLine = withContext(Dispatchers.IO) {
+                            tokenizeByLine(text, lines, language)
+                        }
                     }
                     val matches = remember(text, query) {
                         if (query.isBlank()) emptyList<Int>()
@@ -321,6 +330,7 @@ fun FileViewerScreen(
                             lines[index].text.contains(query, ignoreCase = true)
                         }
                     }
+                    val matchSet = remember(matches) { matches.toSet() }
 
                     // Query changed: put the cursor back on the first match and actually scroll to it,
                     // otherwise typing a term reports "1/n" while the view stays at the top.
@@ -373,7 +383,7 @@ fun FileViewerScreen(
                                 gutterWidth = lines.size.toString().length,
                                 background = code.background,
                                 plain = code.plain,
-                                matched = matches.contains(index),
+                                matched = matchSet.contains(index),
                                 wrap = wrapLines,
                             )
                         }

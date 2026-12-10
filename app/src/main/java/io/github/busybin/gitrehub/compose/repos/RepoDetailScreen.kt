@@ -81,6 +81,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -170,7 +171,9 @@ fun RepoDetailScreen(
     onOpenUser: (String) -> Unit = {},
     onOpenRepo: (String, String) -> Unit = { _, _ -> },
 ) {
-    val vm: RepoDetailViewModel = viewModel()
+    // Keyed per repository: the back stack can hold two detail pages (repo -> fork -> back),
+    // and one shared VM would race its loads (RepoDetailViewModel also guards by generation).
+    val vm: RepoDetailViewModel = viewModel(key = "$owner/$name")
     val state by vm.state.collectAsStateWithLifecycle()
     val starBusy by vm.starBusy.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
@@ -191,11 +194,11 @@ fun RepoDetailScreen(
             vm.consumeMessage()
         }
     }
-    var linkToCopy by remember { mutableStateOf<String?>(null) }
-    var confirmStar by remember { mutableStateOf(false) }
-    var showWatch by remember { mutableStateOf(false) }
-    var showForkDialog by remember { mutableStateOf(false) }
-    var showEditRepo by remember { mutableStateOf(false) }
+    var linkToCopy by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmStar by rememberSaveable { mutableStateOf(false) }
+    var showWatch by rememberSaveable { mutableStateOf(false) }
+    var showForkDialog by rememberSaveable { mutableStateOf(false) }
+    var showEditRepo by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(owner, name) { vm.load(owner, name) }
 
@@ -235,13 +238,13 @@ fun RepoDetailScreen(
         if (confirmStar) {
             ConfirmDialog(
                 title = stringResource(
-                    if (detail.starring) R.string.m3_unstar_confirm_title else R.string.m3_star_confirm_title,
+                    if (detail.starring == true) R.string.m3_unstar_confirm_title else R.string.m3_star_confirm_title,
                     repo.fullName.ifBlank { "$owner/$name" },
                 ),
                 message = stringResource(
-                    if (detail.starring) R.string.m3_unstar_confirm_message else R.string.m3_star_confirm_message
+                    if (detail.starring == true) R.string.m3_unstar_confirm_message else R.string.m3_star_confirm_message
                 ),
-                confirmLabel = stringResource(if (detail.starring) R.string.m3_unstar else R.string.m3_star),
+                confirmLabel = stringResource(if (detail.starring == true) R.string.m3_unstar else R.string.m3_star),
                 onConfirm = {
                     confirmStar = false
                     vm.toggleStar()
@@ -474,10 +477,10 @@ fun RepoDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         ToggleActionButton(
-                            active = detail.starring,
+                            active = detail.starring == true,
                             enabled = !starBusy,
-                            icon = if (detail.starring) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                            label = stringResource(if (detail.starring) R.string.m3_starred_pill else R.string.m3_star),
+                            icon = if (detail.starring == true) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                            label = stringResource(if (detail.starring == true) R.string.m3_starred_pill else R.string.m3_star),
                             onClick = { confirmStar = true },
                         )
                         ToggleActionButton(

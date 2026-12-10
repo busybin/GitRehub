@@ -78,26 +78,37 @@ class PullRequestFilesViewModel : ViewModel() {
 
     private var key: String = ""
 
+    /** Bumped per [load]; a superseded PR's late answer is dropped. */
+    private var generation = 0
+
     private fun viewedKey(): String = "m3_pr_viewed_$key"
 
     fun load(owner: String, repo: String, number: Int, force: Boolean = false) {
         val newKey = "$owner/$repo#$number"
         if (!force && key == newKey && _state.value is LoadState.Ready) return
+        val changed = newKey != key
         key = newKey
+        val gen = ++generation
+        // Draft review comments are addressed to this PR's files; carrying them into another
+        // PR (same VM reused) would submit line comments against the wrong files.
+        if (changed) _draft.value = emptyList()
         _viewed.value = runCatching { PrefHelper.getStringSet(viewedKey()) }
             .getOrDefault(emptySet())
-        viewModelScope.launchLoad({ _state.value = it }) { fetch(owner, repo, number) }
+        viewModelScope.launchLoad({ if (gen == generation) _state.value = it }) { fetch(owner, repo, number) }
     }
 
     private suspend fun fetch(owner: String, repo: String, number: Int): PullRequestFilesData {
         val pull = GitHubApi.pullRequest(owner, repo, number)
 
         val files = ArrayList<CommitFile>()
+        // The pages are fetched in sequence while the author may push; a shifted list hands the
+        // same file twice, and the screen keys rows by filename, so dedupe on the same fields.
+        val seenFiles = HashSet<String>()
         var page = 1
         var truncated = false
         while (page <= MAX_FILE_PAGES) {
             val result = GitHubApi.pullRequestFiles(owner, repo, number, page)
-            files += result.value
+            files += result.value.filter { seenFiles.add(it.filename ?: it.sha ?: "file") }
             if (!result.hasMore(pageSize = 100)) break
             if (page == MAX_FILE_PAGES) truncated = true
             page++

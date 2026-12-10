@@ -63,6 +63,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -82,6 +84,7 @@ import io.github.busybin.gitrehub.compose.common.Avatar
 import io.github.busybin.gitrehub.compose.common.EmptyView
 import io.github.busybin.gitrehub.compose.common.Identifier
 import io.github.busybin.gitrehub.compose.common.KeepTopOnRefresh
+import io.github.busybin.gitrehub.compose.common.LoadMoreFooter
 import io.github.busybin.gitrehub.compose.common.LoadState
 import io.github.busybin.gitrehub.compose.common.LocalTokens
 import io.github.busybin.gitrehub.compose.common.MetaText
@@ -117,7 +120,7 @@ fun NotificationsScreen(
 ) {
     val wide = isWideLayout()
     // Thread shown in the right column on wide screens; always null on small screens.
-    var selected by remember { mutableStateOf<Selection?>(null) }
+    var selected by rememberSaveable(SelectionSaver) { mutableStateOf<Selection?>(null) }
 
     val openThread: (Notification, SubjectTarget) -> Unit = { item, target ->
         when {
@@ -185,6 +188,36 @@ fun NotificationsScreen(
 /** Which thread the right column shows; the notification id highlights it in the list. */
 private data class Selection(val notificationId: String, val target: SubjectTarget)
 
+/** Wide-screen selection survives rotation/process death in the detail pane. */
+private val SelectionSaver = listSaver<Selection?, Any>(
+    save = { sel ->
+        if (sel == null) {
+            emptyList()
+        } else {
+            listOf<Any>(
+                sel.notificationId, sel.target.owner, sel.target.repo,
+                sel.target.kind, sel.target.number, sel.target.ref,
+            )
+        }
+    },
+    restore = { saved ->
+        if (saved.isEmpty()) {
+            null
+        } else {
+            Selection(
+                notificationId = saved[0] as String,
+                target = SubjectTarget(
+                    owner = saved[1] as String,
+                    repo = saved[2] as String,
+                    kind = saved[3] as String,
+                    number = saved[4] as Int?,
+                    ref = saved[5] as String?,
+                ),
+            )
+        }
+    },
+)
+
 /** The list itself (filter bar + list + mark-all-read FAB); takes the left half on wide screens. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -196,11 +229,24 @@ private fun NotificationsList(
     val vm: NotificationsViewModel = viewModel()
     val state by vm.state.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
+    val loadingMore by vm.loadingMore.collectAsStateWithLifecycle()
+    val loadMoreError by vm.loadMoreError.collectAsStateWithLifecycle()
+    val hasMore by vm.hasMore.collectAsStateWithLifecycle()
     val filter by NotificationFilterPrefs.filter.collectAsStateWithLifecycle()
     val swipeStart by SwipePrefs.start.collectAsStateWithLifecycle()
     val ignoredMap by vm.ignored.collectAsStateWithLifecycle()
     val swipeEnd by SwipePrefs.end.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            last >= info.totalItemsCount - 3
+        }
+    }
+    LaunchedEffect(shouldLoadMore, hasMore) {
+        if (shouldLoadMore && hasMore) vm.loadMore()
+    }
     val scope = rememberCoroutineScope()
     KeepTopOnRefresh(listState, refreshing)
     val showBackToTop = rememberShowBackToTop(listState)
@@ -238,14 +284,19 @@ private fun NotificationsList(
     }
     // Repo + reason matches: chip counts and the repo dropdown must use the same narrowed scope,
     // otherwise a reason/repo filter would still show site-wide totals in the dropdown.
-    val narrowed = all.filter { filter.narrows(it) }
-    val repoCounts: Map<String, Int> = narrowed
-        .mapNotNull { it.repoFullName }
-        .groupingBy { it }
-        .eachCount()
-        .toSortedMap()
-    val visible = narrowed.filter { filter.type.matches(it) }
-    val sections = sectionNotifications(visible, filter.group)
+    val narrowed = remember(all, filter) { all.filter { filter.narrows(it) } }
+    val repoCounts: Map<String, Int> = remember(narrowed) {
+        narrowed
+            .mapNotNull { it.repoFullName }
+            .groupingBy { it }
+            .eachCount()
+            .toSortedMap()
+    }
+    val visible = remember(narrowed, filter) { narrowed.filter { filter.type.matches(it) } }
+    val sections = remember(visible, filter) { sectionNotifications(visible, filter.group) }
+    val typeCounts: Map<NotificationFilter, Int> = remember(narrowed) {
+        NotificationFilter.entries.associateWith { entry -> narrowed.count { entry.matches(it) } }
+    }
 
     Box(modifier = modifier) {
         Column(Modifier.fillMaxSize()) {
@@ -255,7 +306,7 @@ private fun NotificationsList(
                 horizontalArrangement = Arrangement.spacedBy(tokens.space2),
             ) {
                 items(NotificationFilter.entries) { entry ->
-                    val count = narrowed.count { entry.matches(it) }
+                    val count = typeCounts[entry] ?: 0
                     FilterChip(
                         selected = filter.type == entry,
                         onClick = { NotificationFilterPrefs.setType(entry) },
@@ -370,6 +421,14 @@ private fun NotificationsList(
                                 }
                             }
                         }
+                            if (loadingMore || loadMoreError != null) {
+                                item(key = "load-more-footer") {
+                                    LoadMoreFooter(
+                                        error = loadMoreError,
+                                        onRetry = { vm.retryLoadMore() },
+                                    )
+                                }
+                            }
                     }
                 }
             }

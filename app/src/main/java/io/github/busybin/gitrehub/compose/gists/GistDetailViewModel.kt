@@ -66,6 +66,12 @@ class GistDetailViewModel : ViewModel() {
     fun consumeMessage() { _message.value = null }
 
     private var id: String = ""
+
+    /** Bumped per [load]; a superseded gist's late answers are dropped. */
+    private var generation = 0
+
+    /** A comment post is in flight; a second submit (double-tap) is ignored. */
+    private var postingComment = false
     private var loaded = false
     private var deleting = false
 
@@ -74,24 +80,34 @@ class GistDetailViewModel : ViewModel() {
         if (!force && id == this.id && loaded && _state.value is LoadState.Ready) return
         this.id = id
         loaded = true
+        val gen = ++generation
         _full.value = emptyMap()
         viewModelScope.launch {
-            _myLogin.value = runCatching { Session.currentAccount()?.login }.getOrNull()
-            _starred.value = runCatching { GitHubApi.gistStarred(id) }.getOrDefault(false)
-            _comments.value = runCatching { GitHubApi.gistComments(id, 1).value }.getOrDefault(emptyList())
-            _revisions.value = runCatching { GitHubApi.gistRevisions(id) }.getOrDefault(emptyList())
+            val login = runCatching { Session.currentAccount()?.login }.getOrNull()
+            val starred = runCatching { GitHubApi.gistStarred(id) }.getOrDefault(false)
+            val comments = runCatching { GitHubApi.gistComments(id, 1).value }.getOrDefault(emptyList())
+            val revisions = runCatching { GitHubApi.gistRevisions(id) }.getOrDefault(emptyList())
+            if (gen == generation) {
+                _myLogin.value = login
+                _starred.value = starred
+                _comments.value = comments
+                _revisions.value = revisions
+            }
         }
-        viewModelScope.launchLoad({ _state.value = it }) { GitHubApi.gist(id) }
+        viewModelScope.launchLoad({ if (gen == generation) _state.value = it }) { GitHubApi.gist(id) }
     }
 
     fun loadFull(file: GistFile) {
         val url = file.rawUrl ?: return
         val name = file.filename
         if (_full.value.containsKey(name) || name in _loadingFull.value) return
+        val gen = generation
         _loadingFull.value = _loadingFull.value + name
         viewModelScope.launch {
             val result = runCatching { GitHubClient.getTextAbsolute(url) }
-            result.onSuccess { text -> _full.value = _full.value + (name to text) }
+            result.onSuccess { text ->
+                if (gen == generation) _full.value = _full.value + (name to text)
+            }
             result.onFailure { _message.value = it.toUiText() }
             _loadingFull.value = _loadingFull.value - name
         }
@@ -126,16 +142,27 @@ class GistDetailViewModel : ViewModel() {
         }
     }
 
-    /** Post a comment and reload the list; a blank comment is a no-op. */
-    fun addComment(body: String) {
-        if (body.isBlank()) return
+    /**
+     * Post a comment and reload the list; a blank comment is a no-op. [onPosted] runs only
+     * after the server accepted the comment, so the caller clears its draft then — clearing
+     * at tap time lost the text whenever the send failed offline.
+     */
+    fun addComment(body: String, onPosted: () -> Unit = {}) {
+        if (body.isBlank() || postingComment) return
+        val gen = generation
+        val gid = id
+        postingComment = true
         viewModelScope.launch {
             val result = runCatching { withContext(Dispatchers.IO) {
-                GitHubApi.createGistComment(id, body.trim())
+                GitHubApi.createGistComment(gid, body.trim())
             } }
+            postingComment = false
             result.onSuccess {
-                _comments.value = runCatching { GitHubApi.gistComments(id, 1).value }
-                    .getOrDefault(_comments.value)
+                if (gen == generation) {
+                    _comments.value = runCatching { GitHubApi.gistComments(gid, 1).value }
+                        .getOrDefault(_comments.value)
+                }
+                onPosted()
             }.onFailure { _message.value = it.writeError() }
         }
     }

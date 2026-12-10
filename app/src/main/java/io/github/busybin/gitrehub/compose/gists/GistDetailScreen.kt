@@ -40,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,9 +95,9 @@ fun GistDetailScreen(
     val revisions by vm.revisions.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var confirmDelete by remember { mutableStateOf(false) }
-    var showHistory by remember { mutableStateOf(false) }
-    var draft by remember { mutableStateOf("") }
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var showHistory by rememberSaveable { mutableStateOf(false) }
+    var draft by rememberSaveable { mutableStateOf("") }
 
     val messageText = message?.render()
     LaunchedEffect(messageText) {
@@ -180,8 +181,9 @@ fun GistDetailScreen(
                     Spacer(Modifier.width(8.dp))
                     Button(
                         onClick = {
-                            vm.addComment(draft)
-                            draft = ""
+                            // Cleared via the VM callback only after the post succeeds;
+                            // clearing at tap time lost the text on any offline failure.
+                            vm.addComment(draft) { draft = "" }
                         },
                         enabled = draft.isNotBlank(),
                     ) { Text(stringResource(R.string.m3_gist_comment_send)) }

@@ -36,6 +36,8 @@ import java.util.concurrent.TimeUnit
  * nothing to compare against — the pinned certificate is the check that works there too.
  */
 object UpdateInstaller {
+    /** One update download at a time, across every settings-page instance. */
+    private val downloadInProgress = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private val client by lazy {
         OkHttpClient.Builder()
@@ -69,12 +71,26 @@ object UpdateInstaller {
      * previous one first. Leaving the caller's coroutine cancels the HTTP call and removes the
      * partial file.
      */
-    suspend fun download(context: Context, apkUrl: String, tag: String): File =
+    suspend fun download(context: Context, apkUrl: String, tag: String): File {
+        if (!downloadInProgress.compareAndSet(false, true)) {
+            throw IOException("update download already in progress")
+        }
+        try {
+            return downloadOnce(context, apkUrl, tag)
+        } finally {
+            downloadInProgress.set(false)
+        }
+    }
+
+    private suspend fun downloadOnce(context: Context, apkUrl: String, tag: String): File =
         withContext(Dispatchers.IO) {
             if (!isAllowedUpdateUrl(apkUrl)) throw IOException("refusing non-GitHub update URL")
             val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "updates")
             if (!dir.exists() && !dir.mkdirs()) throw IOException("cannot create ${dir.path}")
-            dir.listFiles()?.forEach { runCatching { it.delete() } }
+            // The previous APK is deliberately NOT deleted here: a "tap to install" notification
+            // for it may still be on screen, and the rename below replaces it in place once the
+            // new download is complete and verified. Stale files from older naming schemes are
+            // swept after the new one is in place.
             val target = File(dir, "gitrehub-update.apk")
             val part = File(dir, "gitrehub-update.apk.part")
             val request = Request.Builder()
@@ -124,7 +140,23 @@ object UpdateInstaller {
                 target.delete()
                 throw IOException("update signature mismatch")
             }
+            dir.listFiles()?.forEach { stale ->
+                if (stale.path != target.path && stale.name.endsWith(".apk")) {
+                    runCatching { stale.delete() }
+                }
+            }
             target
+        }
+
+    /**
+     * The release-signing predicate, single source for the whole update flow: true when
+     * every signer hashes to the pinned certificate. [UpdateSupport] asks the same
+     * question about the installed package, so the UI can never offer an update the
+     * download gate would then refuse (the old first-signer-only check did exactly that).
+     */
+    internal fun hasReleaseSignatures(signatures: Array<android.content.pm.Signature>?): Boolean =
+        !signatures.isNullOrEmpty() && signatures.all { signature ->
+            sha256Hex(signature.toByteArray()) == RELEASE_CERT_SHA256
         }
 
     /** True when [apk] is a GitRehub package signed with the pinned release certificate. */
@@ -144,9 +176,7 @@ object UpdateInstaller {
         } else {
             info.signatures
         }
-        !signatures.isNullOrEmpty() && signatures.all { signature ->
-            sha256Hex(signature.toByteArray()) == RELEASE_CERT_SHA256
-        }
+        hasReleaseSignatures(signatures)
     }.getOrDefault(false)
 
     private fun sha256Hex(bytes: ByteArray): String =

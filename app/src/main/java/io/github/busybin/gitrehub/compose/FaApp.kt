@@ -138,7 +138,6 @@ import io.github.busybin.gitrehub.compose.common.PendingText
 import io.github.busybin.gitrehub.compose.common.Hairline
 import io.github.busybin.gitrehub.compose.common.shareText
 import androidx.compose.ui.text.font.FontWeight
-import kotlinx.coroutines.runBlocking
 import io.github.busybin.gitrehub.core.auth.Session
 import io.github.busybin.gitrehub.core.offline.RepoPackSyncer
 import io.github.busybin.gitrehub.compose.data.CacheWarmer
@@ -221,13 +220,21 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
         val backStack by nav.currentBackStackEntryAsState()
         val current = backStack?.destination?.route
         val packState by RepoPackSyncer.state.collectAsStateWithLifecycle()
-        val start = remember {
-            runBlocking { Session.repairSession() }
-            if (Session.isLoggedIn) Routes.FEED
-            else {
-                // Another stored account exists: go to the account picker, not the login page
-                val hasOthers = runBlocking { Session.accounts().others.isNotEmpty() }
-                if (hasOthers) Routes.ACCOUNTS else Routes.LOGIN
+        // Resolving the start destination reads + decrypts the account envelope; doing it in
+        // remember{} blocked the main thread on the very first frame. Resolve it on IO and
+        // hold the NavHost back until it lands (a brief blank scaffold beats a janked frame).
+        var start by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(Unit) {
+            start = withContext(Dispatchers.IO) {
+                Session.repairSession()
+                if (Session.isLoggedIn) {
+                    Routes.FEED
+                } else if (Session.accounts().others.isNotEmpty()) {
+                    // Another stored account exists: go to the account picker, not the login page.
+                    Routes.ACCOUNTS
+                } else {
+                    Routes.LOGIN
+                }
             }
         }
 
@@ -248,23 +255,36 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
         // A link handed in from outside (DeepLinkActivity → MainComposeActivity) opens its own
         // screen. The key includes loggedIn: a link arriving before sign-in must be consumed once
         // the token is there, otherwise it sits in routeRequest forever and the user lands on FEED.
-        var routeConsumed by remember { mutableStateOf(false) }
+        // Saveable on purpose: after process death the system recreates this activity with the
+        // original intent (route included) while the nav stack restores itself. A plain
+        // remember would forget the route was already honoured and navigate a second copy
+        // onto the restored stack.
+        var routeConsumed by rememberSaveable { mutableStateOf(false) }
         LaunchedEffect(routeRequest?.value, loggedIn) {
             val route = routeRequest?.value ?: return@LaunchedEffect
             if (!loggedIn) return@LaunchedEffect
             // Mark before clearing: the FEED effect below also fires on the login flip and
             // would otherwise stack FEED on top of this route (it sees routeRequest already
             // cleared and concludes no route was pending).
+            val alreadyConsumed = routeConsumed
             routeConsumed = true
             routeRequest.value = null
+            // Restored after process death: the nav stack already contains this route's page.
+            if (alreadyConsumed) return@LaunchedEffect
             // A route built from an external URL may not match any destination (encoded segments,
             // a shape we do not handle). Throwing here crashed the app on a link someone else
             // wrote, so fall back to the feed instead of dying.
             runCatching {
-                nav.navigate(route) { popUpTo(Routes.LOGIN) { inclusive = true } }
+                nav.navigate(route) {
+                    popUpTo(Routes.LOGIN) { inclusive = true }
+                    launchSingleTop = true
+                }
             }.onFailure {
                 runCatching {
-                    nav.navigate(Routes.FEED) { popUpTo(Routes.LOGIN) { inclusive = true } }
+                    nav.navigate(Routes.FEED) {
+                        popUpTo(Routes.LOGIN) { inclusive = true }
+                        launchSingleTop = true
+                    }
                 }
             }
         }
@@ -704,7 +724,10 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
                                 return@onPreviewKeyEvent false
                             }
                             // Hardware keyboard (tablet / DeX / Chromebook) shortcuts.
-                            if (event.isCtrlPressed) {
+                            // Logged-out users must not reach token screens through the keyboard
+                            // (the drawer hides them there), and non-tab screens (editors) keep
+                            // their Ctrl chords instead of being navigated away mid-typing.
+                            if (event.isCtrlPressed && loggedIn && current in tabRoutes) {
                                 when (event.key) {
                                     androidx.compose.ui.input.key.Key.K -> {
                                         nav.navigateSingleTop(Routes.SEARCH); true
@@ -744,7 +767,9 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
                             modifier = Modifier.align(Alignment.CenterStart).fillMaxHeight(),
                         )
                     }
-                    NavHost(navController = nav, startDestination = start) {
+                    val startDestination = start
+                    if (startDestination != null) {
+                    NavHost(navController = nav, startDestination = startDestination) {
                         composable(Routes.LOGIN) {
                             LoginScreen(
                                 onLoggedIn = {
@@ -1651,6 +1676,7 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
                                 runId = entry.arguments?.getLong("runId") ?: 0L,
                             )
                         }
+                    }
                     }
                     if (showFilterSheet && current == Routes.FEED) {
                         FeedFilterSheet(onDismiss = { showFilterSheet = false })

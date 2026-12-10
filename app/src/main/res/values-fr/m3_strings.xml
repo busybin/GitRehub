@@ -170,7 +170,6 @@
     <string name="m3_feed_all_filtered">Tout le contenu de cette page a été filtré</string>
     <string name="m3_feed_all_filtered_hint">Touchez l\'entonnoir dans la barre supérieure pour ajuster ou effacer les filtres, ou utilisez « Tout afficher » ci-dessus</string>
     <string name="m3_mark_all_read">Tout marquer comme lu</string>
-    <string name="m3_read_pill">Lu</string>
 
     <!-- event verbs -->
     <string name="m3_verb_new">nouvelle activité</string>
@@ -275,7 +274,6 @@
     <string name="m3_no_tags">Aucune étiquette</string>
     <string name="m3_protected">Protégée</string>
     <string name="m3_default_pill">Par défaut</string>
-    <string name="m3_default_branch">Branche par défaut</string>
     <string name="m3_dir_empty">Ce dossier est vide</string>
     <string name="m3_symlink">Lien</string>
     <string name="m3_browser">Navigateur</string>
@@ -976,7 +974,6 @@ GitHub n\'a pas de canal push pour les clients tiers, il s\'agit donc d\'une vé
     <string name="m3_code_search">Rechercher du code</string>
     <string name="m3_code_search_hint">Rechercher des mots dans ce dépôt</string>
     <string name="m3_code_search_empty">Aucun code ne correspond.</string>
-    <string name="m3_search_action">Rechercher</string>
     <string name="m3_repo_edit">Modifier le dépôt</string>
     <string name="m3_repo_edit_saved">Dépôt mis à jour</string>
     <string name="m3_repo_description">Description</string>
@@ -1105,11 +1102,8 @@ GitHub n\'a pas de canal push pour les clients tiers, il s\'agit donc d\'une vé
     <string name="m3_pack_saved">Enregistré %1$s · %2$s</string>
     <string name="m3_pack_stats">%1$d fichiers · %2$d tickets</string>
     <string name="m3_pack_skipped">%1$d fichiers ignorés (binaires ou > 2 Mo)</string>
-    <string name="m3_pack_include_code">Enregistrer aussi le code</string>
-    <string name="m3_pack_include_code_hint">Fichiers texte uniquement, 2 Mo max chacun.</string>
     <string name="m3_pack_estimating">Calcul de la taille…</string>
     <string name="m3_pack_estimate">Environ %1$s · %2$d fichiers</string>
-    <string name="m3_pack_estimate_failed">Impossible de mesurer l\'arborescence.</string>
     <string name="m3_pack_start">Enregistrer</string>
     <string name="m3_pack_update">Mettre à jour</string>
     <string name="m3_pack_remove">Supprimer la copie hors ligne</string>
@@ -1229,6 +1223,8 @@ GitHub n\'a pas de canal push pour les clients tiers, il s\'agit donc d\'une vé
     <string name="m3_translate_api_key">Clé API</string>
     <string name="m3_translate_api_key_desc">Stockée chiffrée sur cet appareil. Laissez vide pour un serveur local sans clé.</string>
     <string name="m3_translate_key_save_failed">Impossible d\'enregistrer la clé API en sécurité. Elle peut disparaître après le redémarrage de l\'app ; vérifiez l\'espace disponible et réessayez.</string>
+    <string name="m3_render_truncated">Ce document est très long, seul le début est affiché. Ouvrez-le sur GitHub pour lire la suite.</string>
+    <string name="m3_diff_more_lines">…et %1$d lignes de plus (voir le diff complet sur GitHub)</string>
     <string name="m3_translate_show_original_desc">Désactivé n\'affiche que la traduction. Garder l\'original aide à vérifier termes et code.</string>
     <string name="m3_translate_cache">Cache de traduction</string>
     <string name="m3_translate_cache_desc">%1$s en %2$d paragraphes. Les traductions sont réutilisées entre dépôts.</string>
@@ -1238,7 +1234,6 @@ GitHub n\'a pas de canal push pour les clients tiers, il s\'agit donc d\'une vé
     <string name="m3_translate_test">Tester le service</string>
     <string name="m3_translate_test_ok">Le service a répondu.</string>
     <string name="m3_translate_test_failed">Échec du test : %1$s</string>
-    <string name="m3_translate_need_setup">Configurez d\'abord la traduction.</string>
 
     <string name="m3_translate_failed_title">Échec de la traduction</string>
     <string name="m3_translate_failed_hint">Vérifiez le moteur dans Paramètres → Traduction des README et que le modèle local est téléchargé.</string>

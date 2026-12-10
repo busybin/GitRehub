@@ -52,13 +52,17 @@ class ReleaseEditorViewModel : ViewModel() {
 
     private var key = ""
 
+    /** Bumped per [load]; a superseded release's late answer is dropped. */
+    private var generation = 0
+
     fun load(owner: String, repo: String, releaseId: Long?) {
         val newKey = "$owner/$repo/${releaseId ?: 0}"
         if (key == newKey && _state.value is LoadState.Ready) return
         key = newKey
+        val gen = ++generation
         _generated.value = null
         _savedId.value = null
-        viewModelScope.launchLoad({ _state.value = it }) {
+        viewModelScope.launchLoad({ if (gen == generation) _state.value = it }) {
             val info = runCatching { GitHubApi.repo(owner, repo) }.getOrNull()
             val release = releaseId?.let { id ->
                 GitHubApi.release(owner, repo, id)
@@ -69,7 +73,9 @@ class ReleaseEditorViewModel : ViewModel() {
                 release = release,
                 defaultBranch = release?.targetCommitish?.takeIf { it.isNotBlank() }
                     ?: info?.defaultBranch ?: "main",
-                canWrite = info?.permissions?.canWrite ?: true,
+                // Fail closed: an unreachable repo() must not present a writable editor
+                // (every other VM defaults canWrite to false).
+                canWrite = info?.permissions?.canWrite ?: false,
                 tags = releases.mapNotNull { it.tagName },
             )
         }

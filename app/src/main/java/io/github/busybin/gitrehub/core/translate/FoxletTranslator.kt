@@ -64,8 +64,11 @@ class FoxletTranslator(private val context: Context) : Translator {
         )
         // The shipped models pair FROM English only. Feeding them Chinese/Japanese/Korean
         // text yields garbage that the pipeline would then cache permanently under the
-        // text hash, so refuse CJK-dominant blocks up front instead.
-        if (blocks.any { LanguageGuard.isCjkDominant(it) }) {
+        // text hash, so CJK-dominant blocks are refused — but individually: a mixed-language
+        // README still gets its English paragraphs translated, and a refused block comes back
+        // blank so the pipeline counts it failed and caches nothing for it.
+        val translatable = blocks.indices.filter { !LanguageGuard.isCjkDominant(blocks[it]) }
+        if (translatable.isEmpty()) {
             throw TranslationException(
                 "On-device translation expects English source text. Switch to the remote engine for this README.",
                 TranslationException.Kind.UNSUPPORTED,
@@ -75,15 +78,19 @@ class FoxletTranslator(private val context: Context) : Translator {
             val engine = engine()
             val model = prepare(engine, pair)
             // The SDK translates a batch in one call and keeps order.
-            engine.translator.translate(
-                blocks,
+            val subset = translatable.map { blocks[it] }
+            val answers = engine.translator.translate(
+                subset,
                 model,
                 io.github.yinvoker.foxlet.TextFormat.Plain,
             )
-                .also { if (it.size != blocks.size) throw TranslationException(
-                    "The on-device engine returned ${it.size} of ${blocks.size} paragraphs.",
-                    TranslationException.Kind.BAD_ANSWER,
-                ) }
+            if (answers.size != subset.size) throw TranslationException(
+                "The on-device engine returned ${answers.size} of ${subset.size} paragraphs.",
+                TranslationException.Kind.BAD_ANSWER,
+            )
+            val out = Array(blocks.size) { "" }
+            translatable.forEachIndexed { index, blockIndex -> out[blockIndex] = answers[index] }
+            out.toList()
         }
     }
 

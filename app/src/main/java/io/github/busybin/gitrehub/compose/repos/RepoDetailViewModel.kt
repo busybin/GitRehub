@@ -32,7 +32,8 @@ import kotlinx.coroutines.launch
 data class RepoDetail(
     val repo: Repo,
     val readmeHtml: String?,
-    val starring: Boolean,
+    /** Null when the starred check itself failed: unknown, not "not starred". */
+    val starring: Boolean?,
     val watching: Boolean = false,
     /** Watching with every notification blocked ("ignore"). */
     val watchIgnored: Boolean = false,
@@ -71,6 +72,14 @@ class RepoDetailViewModel : ViewModel() {
     private var owner: String = ""
     private var name: String = ""
 
+    /**
+     * Bumped by every [load]. Async completions captured against an older generation (the user
+     * opened another repository meanwhile) are dropped instead of overwriting the new page;
+     * [fetch] also takes owner/name as parameters so a superseded fetch cannot read the new
+     * repository's fields halfway through.
+     */
+    private var generation = 0
+
     /** One-shot message (star / fork success or failure); the Compose layer clears it after consuming. */
     private val _message = MutableStateFlow<UiText?>(null)
     val message: StateFlow<UiText?> = _message.asStateFlow()
@@ -81,12 +90,17 @@ class RepoDetailViewModel : ViewModel() {
     fun refresh() {
         if (_refreshing.value || owner.isBlank() || name.isBlank()) return
         _refreshing.value = true
+        val gen = generation
+        val o = owner
+        val n = name
         viewModelScope.launch {
-            val result = runCatching { fetch() }
-            result.onSuccess { _state.value = LoadState.Ready(it) }
-            // Keep the old rows, but say the refresh failed: otherwise pull-to-refresh just stopped
-            // spinning with no sign of what happened.
-            result.onFailure { _message.value = it.toUiText() }
+            val result = runCatching { fetch(o, n, gen) }
+            if (gen == generation) {
+                result.onSuccess { _state.value = LoadState.Ready(it) }
+                // Keep the old rows, but say the refresh failed: otherwise pull-to-refresh just
+                // stopped spinning with no sign of what happened.
+                result.onFailure { _message.value = it.toUiText() }
+            }
             _refreshing.value = false
         }
     }
@@ -95,16 +109,17 @@ class RepoDetailViewModel : ViewModel() {
         if (!force && this.owner == owner && this.name == name && _state.value is LoadState.Ready) return
         this.owner = owner
         this.name = name
+        val gen = ++generation
         // Reset per-repo action state, otherwise the previous repo's "forked"/"watching" leaks in.
         _forked.value = false
         _forkBusy.value = false
         _forkOwned.value = false
         _forkFullName.value = null
         _watchBusy.value = false
-        viewModelScope.launchLoad({ _state.value = it }) { fetch() }
+        viewModelScope.launchLoad({ if (gen == generation) _state.value = it }) { fetch(owner, name, gen) }
     }
 
-    private suspend fun fetch(): RepoDetail {
+    private suspend fun fetch(owner: String, name: String, gen: Int): RepoDetail {
         val context = App.getInstance()
         // Browsing starts here, not in the list: this is the one place a repository is really opened.
         RecentRepos.record("$owner/$name")
@@ -116,7 +131,7 @@ class RepoDetailViewModel : ViewModel() {
                 return RepoDetail(
                     repo = localRepo,
                     readmeHtml = RepoPacks.readmeHtml(context, pack),
-                    starring = false,
+                    starring = null,
                     localOnly = true,
                     packSyncedAt = pack.syncedAt,
                 )
@@ -149,7 +164,7 @@ class RepoDetailViewModel : ViewModel() {
                 runCatching { GitHubApi.readmeHtml(owner, name) }.getOrNull()
             }
             val starringDeferred = async {
-                runCatching { GitHubApi.isStarred(owner, name) }.getOrDefault(false)
+                runCatching { GitHubApi.isStarred(owner, name) }.getOrNull()
             }
             // No subscription resource (404) means "not watching"; any failure reads the same way.
             val subscriptionDeferred = async {
@@ -168,7 +183,9 @@ class RepoDetailViewModel : ViewModel() {
             }
             // One's own repos cannot be forked again, so the button is greyed out instead of toggled.
             val currentLogin = runCatching { Session.currentAccount()?.login }.getOrNull()
-            _forkOwned.value = currentLogin != null && repo.owner?.login == currentLogin
+            if (gen == generation) {
+                _forkOwned.value = currentLogin != null && repo.owner?.login == currentLogin
+            }
             val subscription = subscriptionDeferred.await()
             RepoDetail(
                 repo = repo,
@@ -188,16 +205,21 @@ class RepoDetailViewModel : ViewModel() {
     /** Description / homepage / topics (`PATCH /repos` + `PUT /topics`). */
     fun editRepo(description: String, homepage: String, topics: List<String>) {
         if (_editBusy.value) return
+        val o = owner
+        val n = name
+        val gen = generation
         _editBusy.value = true
         viewModelScope.launch {
             val result = runCatching {
-                GitHubApi.editRepo(owner, name, description, homepage, topics)
+                GitHubApi.editRepo(o, n, description, homepage, topics)
             }
             _editBusy.value = false
-            result.onSuccess {
-                _message.value = UiText.res(R.string.m3_repo_edit_saved)
-                load(owner, name, force = true)
-            }.onFailure { _message.value = UiText.res(R.string.m3_action_failed) }
+            if (gen == generation) {
+                result.onSuccess {
+                    _message.value = UiText.res(R.string.m3_repo_edit_saved)
+                    load(o, n, force = true)
+                }.onFailure { _message.value = UiText.res(R.string.m3_action_failed) }
+            }
         }
     }
 
@@ -207,12 +229,21 @@ class RepoDetailViewModel : ViewModel() {
     fun toggleStar() {
         val current = (_state.value as? LoadState.Ready)?.value ?: return
         if (_starBusy.value) return
+        val o = owner
+        val n = name
+        val gen = generation
         _starBusy.value = true
         viewModelScope.launch {
-            val target = !current.starring
-            val ok = runCatching { GitHubApi.setStarred(owner, name, target) }.isSuccess
+            val target = current.starring != true
+            val ok = runCatching { GitHubApi.setStarred(o, n, target) }.isSuccess
             if (ok) {
-                _state.value = LoadState.Ready(current.copy(starring = target))
+                if (gen == generation) {
+                    // Write back onto the freshest state, not the tap-time copy: a refresh that
+                    // landed meanwhile must not be overwritten by the older snapshot.
+                    (_state.value as? LoadState.Ready)?.value?.let { latest ->
+                        _state.value = LoadState.Ready(latest.copy(starring = target))
+                    }
+                }
             } else {
                 _message.value = UiText.res(R.string.m3_action_failed)
             }
@@ -240,12 +271,19 @@ class RepoDetailViewModel : ViewModel() {
     /** Fork, with an optional new name and "default branch only" (GitHub's `default_branch_only`). */
     fun forkRepo(forkName: String, defaultBranchOnly: Boolean) {
         if (_forkBusy.value) return
+        val o = owner
+        val n = name
+        val gen = generation
         _forkBusy.value = true
         viewModelScope.launch {
-            val newName = forkName.trim().takeIf { it.isNotEmpty() && it != name }
+            val newName = forkName.trim().takeIf { it.isNotEmpty() && it != n }
             val result = runCatching {
-                GitHubApi.forkRepo(owner, name, newName, defaultBranchOnly)
+                GitHubApi.forkRepo(o, n, newName, defaultBranchOnly)
             }.getOrNull()
+            if (gen != generation) {
+                _forkBusy.value = false
+                return@launch
+            }
             if (result != null) {
                 _forked.value = true
                 val login = runCatching { Session.currentAccount()?.login }.getOrNull()
@@ -266,16 +304,23 @@ class RepoDetailViewModel : ViewModel() {
     fun setWatch(level: WatchLevel?) {
         val current = (_state.value as? LoadState.Ready)?.value ?: return
         if (_watchBusy.value) return
+        val o = owner
+        val n = name
+        val gen = generation
         _watchBusy.value = true
         viewModelScope.launch {
-            val ok = runCatching { GitHubApi.setWatchLevel(owner, name, level) }.isSuccess
+            val ok = runCatching { GitHubApi.setWatchLevel(o, n, level) }.isSuccess
             if (ok) {
-                _state.value = LoadState.Ready(
-                    current.copy(
-                        watching = level != null,
-                        watchIgnored = level == WatchLevel.IGNORED,
-                    )
-                )
+                if (gen == generation) {
+                    (_state.value as? LoadState.Ready)?.value?.let { latest ->
+                        _state.value = LoadState.Ready(
+                            latest.copy(
+                                watching = level != null,
+                                watchIgnored = level == WatchLevel.IGNORED,
+                            )
+                        )
+                    }
+                }
             } else {
                 _message.value = UiText.res(R.string.m3_action_failed)
             }
@@ -299,7 +344,9 @@ class RepoDetailViewModel : ViewModel() {
         val release = runCatching { GitHubApi.releases(owner, name, 1).value.firstOrNull() }
             .getOrNull()
             ?.takeIf { (it.published?.toEpochMilli() ?: 0L) > since }
-        RepoSeen.markSeen(fullName)
+        // Only a fully answered digest counts as seen; marking on partial failure silently
+        // swallowed the "since your last visit" card for changes the user never saw.
+        if (commits != null && threads != null) RepoSeen.markSeen(fullName)
         val commitCount = commits?.value?.size ?: 0
         val threadCount = threads?.let { it.links.last ?: it.value.size } ?: 0
         if (commitCount == 0 && threadCount == 0 && release == null) return null

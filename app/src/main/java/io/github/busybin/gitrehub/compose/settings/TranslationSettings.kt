@@ -38,6 +38,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -65,7 +67,10 @@ import io.github.busybin.gitrehub.core.translate.FoxletTranslator
 @Composable
 fun TranslationSettings() {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    // Detached on purpose: the debounced API-key save must survive leaving settings inside
+    // the 500ms debounce window (a page-scoped launch was cancelled on exit and the key was
+    // silently lost). Reachable afterwards only through the pending job.
+    val keySaveScope = remember { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
     // Resolved through stringResource so a language change recomposes them; reading resources off
     // LocalContext.current would keep the strings of whatever locale the Activity was created with.
     val testOkMessage = stringResource(R.string.m3_translate_test_ok)
@@ -294,7 +299,7 @@ fun TranslationSettings() {
                             // Debounced and off-main: the keystore wrap per keystroke stuttered
                             // typing, and a failed save was completely silent.
                             pendingKeySave?.cancel()
-                            pendingKeySave = scope.launch {
+                            pendingKeySave = keySaveScope.launch {
                                 delay(500)
                                 val ok = withContext(Dispatchers.IO) { TranslatePrefs.setApiKey(value) }
                                 apiKeyError = !ok

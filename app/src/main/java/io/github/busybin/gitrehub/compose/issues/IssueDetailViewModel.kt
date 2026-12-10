@@ -23,6 +23,8 @@ import io.github.busybin.gitrehub.core.model.TimelineEvent
 import io.github.busybin.gitrehub.core.model.RepoPermissions
 import io.github.busybin.gitrehub.core.model.User
 import io.github.busybin.gitrehub.core.net.ApiException
+import io.github.busybin.gitrehub.core.net.ApiResponse
+import io.github.busybin.gitrehub.core.net.hasMore
 import io.github.busybin.gitrehub.App
 import io.github.busybin.gitrehub.core.net.GitHubApi
 import io.github.busybin.gitrehub.core.offline.RepoPacks
@@ -507,8 +509,27 @@ class IssueDetailViewModel : ViewModel() {
         // Actions (close/edit/manage/merge) are only offered when the API says this account may do
         // them: a read-only visitor on someone else's repository must not see live buttons.
         val permissions = runCatching { GitHubApi.repo(owner, repo).permissions }.getOrNull()
+        // Page through comments/commits/events (10-page cap, same discipline as getAllItems):
+        // first-page-only silently truncated long threads — a 300-comment issue showed 30.
+        // A later page failing keeps what arrived; a first-page failure still degrades to empty.
+        suspend fun <T> allPages(first: suspend (Int) -> ApiResponse<List<T>>): List<T> {
+            val out = mutableListOf<T>()
+            var page = 1
+            while (page <= 10) {
+                val r = try {
+                    first(page)
+                } catch (t: Throwable) {
+                    if (t is kotlinx.coroutines.CancellationException || out.isEmpty()) throw t
+                    break
+                }
+                out += r.value
+                if (!r.hasMore() || r.value.isEmpty()) break
+                page++
+            }
+            return out
+        }
         val comments = runCatching {
-            GitHubApi.issueComments(owner, repo, number, 1).value
+            allPages { page -> GitHubApi.issueComments(owner, repo, number, page) }
         }.getOrDefault(emptyList())
         // GitHub's issue endpoint marks PRs; the merge state and diff numbers need the PR object.
         val pr = if (issue.isPullRequest) {
@@ -518,7 +539,7 @@ class IssueDetailViewModel : ViewModel() {
         }
         // PR commits: the same model the commit screens use, so tapping one opens the diff.
         val commits = if (pr != null) {
-            runCatching { GitHubApi.pullRequestCommits(owner, repo, number, 1).value }
+            runCatching { allPages { page -> GitHubApi.pullRequestCommits(owner, repo, number, page) } }
                 .getOrDefault(emptyList())
         } else {
             emptyList()
@@ -526,7 +547,7 @@ class IssueDetailViewModel : ViewModel() {
         // Timeline state changes. Comment entries are dropped: they are already in `comments`.
         // A failure here (permissions, preview changes) must not blank the screen.
         val events = runCatching {
-            GitHubApi.issueTimeline(owner, repo, number, 1).value
+            allPages { page -> GitHubApi.issueTimeline(owner, repo, number, page) }
                 .filter { it.event !in setOf("commented", "reviewed", "committed") }
         }.getOrDefault(emptyList())
         val checks = pr?.head?.sha?.let { sha ->

@@ -19,16 +19,61 @@ internal object SvgProbeCache {
 
     private val cache = ConcurrentHashMap<String, Probe>()
 
+    private val inFlight = ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<Probe>>()
+
     fun probe(url: String): Probe {
         cache[url]?.let { return it }
-        val result = runCatching { read(url) }.getOrNull()
-        // A failed probe (timeout, DNS, TLS) is not the same answer as "this is a raster image".
-        // Caching it as one made a SVG badge render as a bitmap for the rest of the process, which
-        // is exactly what a first visit on a weak network looks like.
-        if (result == null) return Probe(isSvg = false, size = null)
-        if (cache.size >= MAX_ENTRIES) evictOldest()
-        cache[url] = result
-        return result
+        if (url.startsWith("data:", ignoreCase = true)) {
+            return sniffDataUri(url) ?: Probe(isSvg = false, size = null)
+        }
+        // Only http(s) can be probed over the wire; anything else (file:, content:) has no
+        // business being opened here, and treating it as raster at least keeps Coil in charge.
+        val scheme = runCatching { java.net.URI.create(url).scheme }.getOrNull()?.lowercase()
+        if (scheme != "http" && scheme != "https") return Probe(isSvg = false, size = null)
+        // Request coalescing: the same badge URL repeated across a README must cost one probe,
+        // not one per occurrence — the result cache above only helps after the first probe lands.
+        val future = java.util.concurrent.CompletableFuture<Probe>()
+        inFlight.putIfAbsent(url, future)?.let { leader ->
+            return runCatching {
+                leader.get(DEADLINE_MS + TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }.getOrDefault(Probe(isSvg = false, size = null))
+        }
+        try {
+            val result = runCatching { read(url) }.getOrNull()
+            // A failed probe (timeout, DNS, TLS) is not the same answer as "this is a raster
+            // image". Caching it as one made a SVG badge render as a bitmap for the rest of the
+            // process, which is exactly what a first visit on a weak network looks like.
+            val answer = if (result == null) {
+                Probe(isSvg = false, size = null)
+            } else {
+                if (cache.size >= MAX_ENTRIES) evictOldest()
+                cache[url] = result
+                result
+            }
+            future.complete(answer)
+            return answer
+        } finally {
+            inFlight.remove(url, future)
+            if (!future.isDone) future.complete(Probe(isSvg = false, size = null))
+        }
+    }
+
+    /** Sniffs a `data:` URI's payload prefix for an SVG document, so inline SVGs decode as SVG. */
+    private fun sniffDataUri(url: String): Probe? {
+        val comma = url.indexOf(',')
+        if (comma < 0) return null
+        val meta = url.substring(5, comma).lowercase()
+        val payload = url.substring(comma + 1)
+        val bytes = if (meta.contains(";base64")) {
+            runCatching {
+                android.util.Base64.decode(payload.take(4096), android.util.Base64.DEFAULT)
+            }.getOrNull()
+        } else {
+            runCatching {
+                java.net.URLDecoder.decode(payload.take(4096), "UTF-8").toByteArray(Charsets.UTF_8)
+            }.getOrNull()
+        } ?: return null
+        return if (SvgProbe.isSvgDocument(bytes)) Probe(true, SvgProbe.svgSize(bytes)) else Probe(false, null)
     }
 
     /**

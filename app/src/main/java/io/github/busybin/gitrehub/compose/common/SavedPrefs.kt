@@ -23,6 +23,7 @@ object SavedPrefs {
     private const val KEY_SEARCHES = "m3_saved_searches"
     private const val KEY_FAVORITES = "m3_favorite_repos"
     private const val MAX_SEARCHES = 20
+    private const val MAX_FAVORITES = 500
     private val json = Json { ignoreUnknownKeys = true }
 
     private val _searches = MutableStateFlow(readSearches())
@@ -62,8 +63,11 @@ object SavedPrefs {
         // Sanitise like saveSearch does: a poisoned backup with duplicate (query, scope) rows
         // used to persist verbatim and crash the search screen's LazyRow keys on every open.
         writeSearches(sanitize(searches))
-        PrefHelper.putStringSet(KEY_FAVORITES, favorites)
-        _favorites.value = favorites
+        // Same bar for favorites: trim, drop blanks, cap — a poisoned backup must not seed
+        // unbounded junk that every later favorites read then drags into memory.
+        val cleanFavorites = favorites.map { it.trim() }.filter { it.isNotEmpty() }.take(MAX_FAVORITES)
+        PrefHelper.putStringSet(KEY_FAVORITES, cleanFavorites)
+        _favorites.value = cleanFavorites
     }
 
     private fun writeSearches(value: List<SavedSearch>) {

@@ -338,9 +338,13 @@ private fun FileDiff(
     }
 }
 
+/** Rows composed for one expanded file; the rest collapses to a note (see m3_diff_more_lines). */
+private const val MAX_DIFF_LINES = 300
+
 @Composable
 private fun DiffLines(patch: String) {
     val colors = MaterialTheme.colorScheme
+    val allLines = remember(patch) { patch.lines() }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -348,7 +352,7 @@ private fun DiffLines(patch: String) {
             .background(MaterialTheme.colorScheme.surfaceContainerHighest)
             .padding(vertical = 6.dp),
     ) {
-        patch.lineSequence().forEach { line ->
+        allLines.take(MAX_DIFF_LINES).forEach { line ->
             val (background, textColor) = when {
                 line.startsWith("@@") -> null to MaterialTheme.colorScheme.onSurfaceVariant
                 line.startsWith("+") -> colors.primaryContainer to colors.onPrimaryContainer
@@ -370,6 +374,14 @@ private fun DiffLines(patch: String) {
                     color = textColor,
                 )
             }
+        }
+        if (allLines.size > MAX_DIFF_LINES) {
+            Text(
+                text = stringResource(R.string.m3_diff_more_lines, allLines.size - MAX_DIFF_LINES),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            )
         }
     }
 }

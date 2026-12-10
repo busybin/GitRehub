@@ -57,8 +57,9 @@ object Translators {
         )
     }
 
-    fun foxlet(context: Context): FoxletTranslator =
+    fun foxlet(context: Context): FoxletTranslator = synchronized(this) {
         foxlet ?: FoxletTranslator(context.applicationContext).also { foxlet = it }
+    }
 
     fun cache(context: Context): TranslationCache =
         TranslationCache(context.applicationContext)
@@ -111,7 +112,11 @@ class ReadmeTranslationState(
 
     private var job: Job? = null
 
-    /** Uptime of the last published intermediate document, see [PUBLISH_INTERVAL_MS]. */
+    /**
+     * Uptime of the last published intermediate document, see [PUBLISH_INTERVAL_MS]. Written
+     * from the pipeline's IO callback and reset on the main thread, hence volatile.
+     */
+    @Volatile
     private var lastPublish = 0L
 
     /**
@@ -204,6 +209,10 @@ class ReadmeTranslationState(
                     "Translation produced no usable text.",
                     TranslationException.Kind.BAD_ANSWER,
                 )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // Cancelled (page switch, README replaced): not a failure, and writing it into
+                // error would surface a bogus "Job was cancelled" on the next document.
+                throw e
             } catch (e: Throwable) {
                 error = e
             } finally {
@@ -223,6 +232,7 @@ class ReadmeTranslationState(
         cancel()
         translatedHtml = null
         done = 0
+        total = 0
         error = null
     }
 }

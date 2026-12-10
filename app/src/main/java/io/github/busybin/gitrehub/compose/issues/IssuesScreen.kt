@@ -98,7 +98,7 @@ fun IssuesScreen(
     onRefreshConsumed: () -> Unit = {},
 ) {
     val wide = isWideLayout()
-    var selected by remember { mutableStateOf<Int?>(null) }
+    var selected by rememberSaveable { mutableStateOf<Int?>(null) }
 
     if (wide) {
         Row(Modifier.fillMaxSize()) {

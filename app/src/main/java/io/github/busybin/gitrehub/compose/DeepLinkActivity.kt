@@ -2,6 +2,7 @@ package io.github.busybin.gitrehub.compose
 
 import android.app.Activity
 import android.content.Intent
+import android.app.AlertDialog
 import android.net.Uri
 import android.os.Bundle
 import io.github.busybin.gitrehub.compose.common.PendingText
@@ -57,7 +58,16 @@ class DeepLinkActivity : Activity() {
             // Nothing native to show it in — the browser, not a dead end. BrowserLauncher pins the
             // intent to the default browser, which also keeps this from resolving back to ourselves
             // (we declare github.com filters too) and looping.
-            BrowserLauncher.open(this, uri)
+            if (!BrowserLauncher.open(this, uri)) {
+                // Nothing can open it: say so and offer the URL for copying instead of
+                // finishing into silence. The dialog owns the exit, so return (no finish()).
+                AlertDialog.Builder(this)
+                    .setTitle(R.string.m3_browser_open_failed_title)
+                    .setMessage(getString(R.string.m3_browser_open_failed_message, uri.toString()))
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+                return
+            }
         } else {
             startActivity(
                 Intent(this, MainComposeActivity::class.java)
@@ -70,8 +80,26 @@ class DeepLinkActivity : Activity() {
 
     private fun finishQuietly() = finish()
 
-    private fun firstUrlIn(text: String): String? =
-        text.split(Regex("\\s+")).firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
-            ?.trimEnd('.', ',', ')', ']', '"', '\'')
-            ?.takeIf { !isEmpty(it) }
+    private fun firstUrlIn(text: String): String? {
+        // Share text often wraps the URL ("(see https://…)", "check: https://…"): locate the
+        // scheme anywhere instead of requiring a whitespace token to start with it.
+        val http = text.indexOf("http://")
+        val https = text.indexOf("https://")
+        val start = when {
+            http < 0 -> https
+            https < 0 -> http
+            else -> minOf(http, https)
+        }
+        if (start < 0) return null
+        var end = text.length
+        for (i in start until text.length) {
+            if (text[i].isWhitespace()) {
+                end = i
+                break
+            }
+        }
+        return text.substring(start, end)
+            .trimEnd('.', ',', ')', ']', '"', '\'')
+            .takeIf { !isEmpty(it) }
+    }
 }
