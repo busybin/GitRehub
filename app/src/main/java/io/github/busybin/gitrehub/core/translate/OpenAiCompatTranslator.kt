@@ -20,7 +20,7 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
- * any OpenAI-compatible `/chat/completions` endpoint.
+ * Any OpenAI-compatible `/chat/completions` endpoint.
  *
  * One class for every vendor — Ollama, LM Studio, vLLM, llama.cpp server, Groq, DeepSeek, OpenRouter,
  * SiliconFlow… — because they all speak the same protocol. Adding a provider is a URL change by the

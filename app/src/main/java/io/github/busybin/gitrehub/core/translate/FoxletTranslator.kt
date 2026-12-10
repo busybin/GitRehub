@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * on-device translation through Foxlet (Bergamot + Mozilla models).
+ * On-device translation through Foxlet (Bergamot + Mozilla models).
  *
  * Why this exists rather than ML Kit: the models ship through Google Play Services, and GitRehub has
  * an F-Droid build; requiring GMS would exclude it. Foxlet has no GMS dependency, and the text never leaves
