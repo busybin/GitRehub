@@ -31,17 +31,17 @@ class InteractionsTest {
         "repositories": {
           "nodes": [
             {
-              "nameWithOwner": "busybin/hello-world",
+              "nameWithOwner": "octocat/hello-world",
               "stargazers": {
                 "edges": [
                   { "starredAt": "2026-10-16T23:16:34Z", "node": { "login": "octocat", "avatarUrl": "https://avatars/octocat" } },
-                  { "starredAt": "2026-10-15T10:00:00Z", "node": { "login": "monalisa", "avatarUrl": "https://avatars/hubot" } }
+                  { "starredAt": "2024-01-02T03:04:05Z", "node": { "login": "monalisa", "avatarUrl": "https://avatars/hubot" } }
                 ]
               },
               "forks": {
                 "nodes": [
                   { "nameWithOwner": "octocat/hello-world",
-                    "createdAt": "2026-10-15T00:04:17Z", "owner": { "login": "octocat", "avatarUrl": "https://avatars/octocat" } }
+                    "createdAt": "2024-01-02T03:04:05Z", "owner": { "login": "octocat", "avatarUrl": "https://avatars/octocat" } }
                 ]
               },
               "pullRequests": {
@@ -72,7 +72,7 @@ class InteractionsTest {
         val star = parse(raw).single { it.type == EventType.WatchEvent }
         assertEquals("monalisa", star.actor?.login)
         assertEquals("https://avatars/hubot", star.actor?.avatarUrl)
-        assertEquals("busybin/hello-world", star.repo?.fullName)
+        assertEquals("octocat/hello-world", star.repo?.fullName)
         assertEquals(EventVerb.STAR, star.verb())
     }
 
@@ -80,7 +80,7 @@ class InteractionsTest {
     fun aForkCarriesTheForkerAndMyRepo() {
         val fork = parse(raw).single { it.type == EventType.ForkEvent }
         assertEquals("octocat", fork.actor?.login)
-        assertEquals("busybin/hello-world", fork.repo?.fullName)
+        assertEquals("octocat/hello-world", fork.repo?.fullName)
         assertEquals(EventVerb.FORK, fork.verb())
     }
 
@@ -148,7 +148,7 @@ class InteractionsTest {
                     "repositories": {
                       "nodes": [
                         {
-                          "nameWithOwner": "busybin/GitRehub",
+                          "nameWithOwner": "octocat/GitRehub",
                           "watchers": {
                             "totalCount": 3,
                             "nodes": [
@@ -168,9 +168,9 @@ class InteractionsTest {
             json,
         )
         val repo = watchers.single()
-        assertEquals("busybin/GitRehub", repo.repo)
+        assertEquals("octocat/GitRehub", repo.repo)
         assertEquals(3, repo.totalCount)
-        assertEquals(listOf("octocat", "busybin"), repo.watchers.map { it.login })
+        assertEquals(listOf("octocat", "octocat"), repo.watchers.map { it.login })
         assertEquals("https://avatars/on3ef", repo.watchers.first().avatarUrl)
     }
 
