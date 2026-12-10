@@ -63,13 +63,14 @@ class DeepLinkRoutingTest {
         // Deeper pipeline links also land on the actions list (no native run-detail screen).
         assertEquals(Routes.actions("a", "b"), route("https://github.com/a/b/actions/runs/123"))
         assertEquals(Routes.actions("a", "b"), route("https://github.com/a/b/actions/workflows/ci.yml"))
+        assertEquals(Routes.gist("abc123"), route("https://gist.github.com/someone/abc123"))
     }
 
     @Test
     fun linksWithoutANativeScreenAreLeftToTheBrowser() {
         assertNull(route("https://github.com/a/b/wiki"))
         assertNull(route("https://github.com/a/b/security"))
-        assertNull(route("https://gist.github.com/someone/abc123"))
+        // Gists route natively now (Routes.gist), so they are no longer browser fallbacks.
         assertNull(route("https://example.com/a/b"))
     }
 

@@ -691,7 +691,6 @@ fun formatBytes(bytes: Long): String = when {
     else -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024 * 1024))
 }
 
-    if (color != null && color != 0L) Color(color) else MaterialTheme.colorScheme.outline
 
 /**
  * GitHub label colour (`rrggbb`, sometimes `#rrggbb`) as a Compose colour.

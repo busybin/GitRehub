@@ -190,7 +190,7 @@ object UpdateChecker {
             }
             .toList()
         if (candidates.isEmpty()) return null
-        candidates.firstOrNull { it.first.equals("GitRehub_V$version.apk", ignoreCase = true) }
+        return candidates.firstOrNull { it.first.equals("GitRehub_V$version.apk", ignoreCase = true) }
             ?.second
             ?: candidates.singleOrNull()?.second
     }

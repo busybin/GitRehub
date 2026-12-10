@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import io.github.busybin.gitrehub.compose.notifications.NotificationPrefs
+import io.github.busybin.gitrehub.provider.tasks.notification.NotificationSchedulerJobTask
 
 /**
  * Restarts notification polling after a reboot: the interval job alone cannot bring back

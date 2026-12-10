@@ -73,7 +73,8 @@ internal object SvgProbeCache {
                 java.net.URLDecoder.decode(payload.take(4096), "UTF-8").toByteArray(Charsets.UTF_8)
             }.getOrNull()
         } ?: return null
-        return if (SvgProbe.isSvgDocument(bytes)) Probe(true, SvgProbe.svgSize(bytes)) else Probe(false, null)
+        val text = bytes.decodeToString()
+        return if (SvgProbe.isSvgDocument(text)) Probe(true, SvgProbe.svgSize(text)) else Probe(false, null)
     }
 
     /**

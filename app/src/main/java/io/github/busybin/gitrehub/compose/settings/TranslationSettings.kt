@@ -71,6 +71,7 @@ fun TranslationSettings() {
     // the 500ms debounce window (a page-scoped launch was cancelled on exit and the key was
     // silently lost). Reachable afterwards only through the pending job.
     val keySaveScope = remember { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
+    val scope = rememberCoroutineScope()
     // Resolved through stringResource so a language change recomposes them; reading resources off
     // LocalContext.current would keep the strings of whatever locale the Activity was created with.
     val testOkMessage = stringResource(R.string.m3_translate_test_ok)

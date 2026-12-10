@@ -928,7 +928,12 @@ fun FaApp(routeRequest: MutableState<String?>? = null) {
                             ),
                         ) { entry ->
                             val editId = entry.arguments?.getString("id").orEmpty().ifBlank { null }
-                            val initial = rememberSaveable { PendingText.gistContent.also { PendingText.gistContent = null } }
+                            // rememberSaveable cannot infer a nullable String state; keep the
+                            // consumed draft as a non-null String and map empty back to null.
+                            val initialState = rememberSaveable {
+                                mutableStateOf(PendingText.gistContent.also { PendingText.gistContent = null } ?: "")
+                            }
+                            val initial = initialState.value.ifEmpty { null }
                             GistEditorScreen(
                                 id = editId,
                                 initialContent = initial,

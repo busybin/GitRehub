@@ -501,6 +501,6 @@ object GitHubClient {
         val charset = contentType()?.charset()?.let { mediaCharset ->
             runCatching { Charset.forName(mediaCharset.name()) }.getOrNull()
         } ?: Charsets.UTF_8
-        return bytes.decodeToString(charset)
+        return String(bytes, charset)
     }
 }

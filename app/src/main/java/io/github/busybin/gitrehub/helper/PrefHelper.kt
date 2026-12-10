@@ -43,12 +43,12 @@ object PrefHelper {
         // the whole job. Silently keeping the old value instead made "cleared" settings stick
         // around (see NotifiedThreads: an emptied set wrote "" and the old ids stayed).
         if (value == null) {
-            mmkv().removeValue(typed<String>(key))
+            mmkv().remove(typed<String>(key))
             return
         }
         val text = value.toString()
         if (text.isBlank()) {
-            mmkv().removeValue(typed<String>(key))
+            mmkv().remove(typed<String>(key))
             return
         }
         when (value) {

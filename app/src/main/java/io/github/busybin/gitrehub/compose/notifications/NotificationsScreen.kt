@@ -60,6 +60,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -120,7 +121,9 @@ fun NotificationsScreen(
 ) {
     val wide = isWideLayout()
     // Thread shown in the right column on wide screens; always null on small screens.
-    var selected by rememberSaveable(SelectionSaver) { mutableStateOf<Selection?>(null) }
+    val selectedState: MutableState<Selection?> =
+        rememberSaveable(saver = SelectionSaver) { mutableStateOf<Selection?>(null) }
+    var selected by selectedState
 
     val openThread: (Notification, SubjectTarget) -> Unit = { item, target ->
         when {
@@ -188,33 +191,39 @@ fun NotificationsScreen(
 /** Which thread the right column shows; the notification id highlights it in the list. */
 private data class Selection(val notificationId: String, val target: SubjectTarget)
 
-/** Wide-screen selection survives rotation/process death in the detail pane. */
-private val SelectionSaver = listSaver<Selection?, Any>(
-    save = { sel ->
+/**
+ * Wide-screen selection survives rotation/process death in the detail pane. Typed over
+ * MutableState for the same Compose 1.12 rememberSaveable overload reason as StringSetSaver.
+ */
+private val SelectionSaver = listSaver<MutableState<Selection?>, Any?>(
+    save = { state ->
+        val sel = state.value
         if (sel == null) {
             emptyList()
         } else {
-            listOf<Any>(
+            listOf<Any?>(
                 sel.notificationId, sel.target.owner, sel.target.repo,
                 sel.target.kind, sel.target.number, sel.target.ref,
             )
         }
     },
     restore = { saved ->
-        if (saved.isEmpty()) {
-            null
-        } else {
-            Selection(
+        mutableStateOf(
+            if (saved.isEmpty()) {
+                null
+            } else {
+                Selection(
                 notificationId = saved[0] as String,
                 target = SubjectTarget(
                     owner = saved[1] as String,
                     repo = saved[2] as String,
                     kind = saved[3] as String,
                     number = saved[4] as Int?,
-                    ref = saved[5] as String?,
+                        ref = saved[5] as String?,
                 ),
-            )
-        }
+                )
+            },
+        )
     },
 )
 
@@ -420,7 +429,6 @@ private fun NotificationsList(
                                     }
                                 }
                             }
-                        }
                             if (loadingMore || loadMoreError != null) {
                                 item(key = "load-more-footer") {
                                     LoadMoreFooter(
@@ -429,6 +437,7 @@ private fun NotificationsList(
                                     )
                                 }
                             }
+                        }
                     }
                 }
             }

@@ -1244,7 +1244,7 @@ object GitHubApi {
 
     /** `GET /git/blobs/{sha}`: the pack sync reads file bodies by blob sha. */
     suspend fun blobText(owner: String, repo: String, sha: String): String =
-        blobBytes(owner, repo, sha).decodeToString(Charsets.UTF_8)
+        String(blobBytes(owner, repo, sha), Charsets.UTF_8)
 
     /**
      * Raw blob bytes. The pack sync stores these verbatim: routing a non-UTF-8 text blob

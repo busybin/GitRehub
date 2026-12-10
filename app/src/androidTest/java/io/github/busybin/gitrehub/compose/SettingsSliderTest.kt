@@ -4,7 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipe
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.busybin.gitrehub.compose.settings.SettingsScreen
 import io.github.busybin.gitrehub.compose.theme.FaTheme
@@ -37,8 +37,14 @@ class SettingsSliderTest {
         rule.setContent { FaTheme { SettingsScreen() } }
         rule.waitForIdle()
 
+        // A longer drag: a brisk 600 ms swipe does not engage the slider's drag detector
+        // on the slow emulator (fontDraft never moved; observed in TEST results).
         rule.onNodeWithTag("font_scale_slider").performTouchInput {
-            swipeRight(startX = width * 0.02f, endX = width * 0.98f, durationMillis = 600)
+            swipe(
+                start = androidx.compose.ui.geometry.Offset(width * 0.10f, height * 0.5f),
+                end = androidx.compose.ui.geometry.Offset(width * 0.90f, height * 0.5f),
+                durationMillis = 1500,
+            )
         }
         rule.waitForIdle()
 

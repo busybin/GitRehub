@@ -27,6 +27,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -47,11 +48,16 @@ import io.github.busybin.gitrehub.compose.common.render
  * New issue: title, body (Markdown), labels, assignees and milestone in a single `POST`.
  * On success the number is handed back via `onCreated`.
  */
-/** Set<String> state saver: the auto saver cannot persist a Set into a Bundle. */
-private val StringSetSaver = androidx.compose.runtime.saveable.listSaver<Set<String>, String>(
-    save = { it.toList() },
-    restore = { it.toSet() },
-)
+/**
+ * Set<String> state saver: the auto saver cannot persist a Set into a Bundle. Typed over
+ * MutableState (Compose 1.12's state-returning rememberSaveable overload takes a
+ * Saver<MutableState<T>, *>; the value saver belongs to the T-returning overload).
+ */
+private val StringSetSaver =
+    androidx.compose.runtime.saveable.listSaver<MutableState<Set<String>>, String>(
+        save = { it.value.toList() },
+        restore = { mutableStateOf(it.toSet()) },
+    )
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -65,8 +71,14 @@ fun NewIssueScreen(owner: String, repo: String, onCreated: (Int) -> Unit) {
     var title by rememberSaveable { mutableStateOf("") }
     var body by rememberSaveable { mutableStateOf(PendingText.issueBody.orEmpty()) }
     LaunchedEffect(Unit) { PendingText.issueBody = null }
-    var labels by rememberSaveable(StringSetSaver) { mutableStateOf(emptySet<String>()) }
-    var assignees by rememberSaveable(StringSetSaver) { mutableStateOf(emptySet<String>()) }
+    // Explicit MutableState type: Compose 1.12's rememberSaveable also has a T-returning
+    // overload, and without the annotation the compiler picks it over the state one.
+    val labelsState: MutableState<Set<String>> =
+        rememberSaveable(saver = StringSetSaver) { mutableStateOf(emptySet<String>()) }
+    var labels by labelsState
+    val assigneesState: MutableState<Set<String>> =
+        rememberSaveable(saver = StringSetSaver) { mutableStateOf(emptySet<String>()) }
+    var assignees by assigneesState
     var milestone by rememberSaveable { mutableStateOf<Int?>(null) }
     var templateIndex by rememberSaveable { mutableStateOf<Int?>(null) }
 

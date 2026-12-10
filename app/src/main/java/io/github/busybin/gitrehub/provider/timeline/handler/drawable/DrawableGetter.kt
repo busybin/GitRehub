@@ -204,8 +204,17 @@ class DrawableGetter(
         // up front; the terminal callback swaps the reservation for the actual decoded size
         // (or releases it on failure). Over budget, the slot keeps its placeholder.
         var reserved = 0L
-        if (size != null && size.width != Dimension.Undefined && size.height != Dimension.Undefined) {
-            val estimate = size.width.toLong() * size.height.toLong() * 4L
+        if (size != null) {
+            // Reservation estimate: the requested height is clamped to 4x width, but Coil
+            // FIT-scales the decode, so reserving the full clamped area over-reserves ~2x
+            // and a burst of tall screenshots spuriously exhausts the budget before the
+            // first swap-to-actual can free the difference (observed: the 8th screenshot
+            // of a README rejected). Cap the reserved height at 3x width; the success
+            // callback still swaps in the true decoded size, so later enqueues see real
+            // usage. A missing axis is derived the same way instead of reserving 0.
+            val widthPx = (size.width as? Dimension.Pixels)?.px?.toLong() ?: maxWidth.toLong()
+            val heightPx = (size.height as? Dimension.Pixels)?.px?.toLong() ?: widthPx * 3
+            val estimate = widthPx * minOf(heightPx, widthPx * 3) * 4L
             val budget = budgetFor(textView)
             if (budget.get() + estimate > DECODE_BUDGET_BYTES) {
                 applyFailure(slot, textView)

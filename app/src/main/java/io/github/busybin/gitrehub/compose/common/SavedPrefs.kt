@@ -65,7 +65,7 @@ object SavedPrefs {
         writeSearches(sanitize(searches))
         // Same bar for favorites: trim, drop blanks, cap — a poisoned backup must not seed
         // unbounded junk that every later favorites read then drags into memory.
-        val cleanFavorites = favorites.map { it.trim() }.filter { it.isNotEmpty() }.take(MAX_FAVORITES)
+        val cleanFavorites = favorites.map { it.trim() }.filter { it.isNotEmpty() }.take(MAX_FAVORITES).toSet()
         PrefHelper.putStringSet(KEY_FAVORITES, cleanFavorites)
         _favorites.value = cleanFavorites
     }

@@ -2,6 +2,7 @@ package io.github.busybin.gitrehub.compose
 
 import androidx.annotation.StringRes
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -93,9 +94,15 @@ class ScreensSmokeTest {
         header.assertExists()
         // Body content is absent while the section is closed.
         rule.onNodeWithText(str(R.string.m3_filter_keywords)).assertDoesNotExist()
+        // The header starts below the fold (the Appearance section above it is open and tall):
+        // a click at its off-screen bounds never lands, so scroll it into view first.
+        header.performScrollTo()
+        rule.waitForIdle()
         header.performClick()
         rule.waitForIdle()
         rule.onNodeWithText(str(R.string.m3_filter_keywords)).assertExists()
+        header.performScrollTo()
+        rule.waitForIdle()
         header.performClick()
         rule.waitForIdle()
         rule.onNodeWithText(str(R.string.m3_filter_keywords)).assertDoesNotExist()

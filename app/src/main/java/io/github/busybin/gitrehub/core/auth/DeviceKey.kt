@@ -79,7 +79,7 @@ internal class KeystoreDeviceKey(private val alias: String) : DeviceKey {
             // rebuild the entry, instead of failing every wrap/unwrap (and re-asking for the
             // recovery passphrase on every launch, since the device wrap can never be rewritten).
             try {
-                Cipher.getInstance(TRANSFORMATION).init(Cipher.ENCRYPT_MODE, existing)
+                Cipher.getInstance(DeviceKey.TRANSFORMATION).init(Cipher.ENCRYPT_MODE, existing)
                 return existing
             } catch (invalidated: KeyPermanentlyInvalidatedException) {
                 runCatching { store.deleteEntry(alias) }

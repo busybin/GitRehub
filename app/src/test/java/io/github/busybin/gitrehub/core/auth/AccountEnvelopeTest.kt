@@ -69,8 +69,20 @@ class AccountEnvelopeTest {
         val dek = AccountEnvelope.newDek()
         val sealed = AccountEnvelope.seal(payload, dek, phoneA, passphrase = "correct horse", previousPass = null, keepRawKey = false)
         sealed[sealed.lastIndex] = (sealed.last().toInt() xor 0x5a).toByte()
-        // The device key opened the wrapper, but the body failed GCM verification: this is a
-        // corrupt file, not a missing passphrase. Showing the recovery dialog would be misleading.
+        // A passphrase wrapper is present, so the open is reported Locked, not Unreadable:
+        // a stale device wrap can unwrap cleanly to an old data key and fail the body while
+        // the passphrase wrapper still holds the right one — only trying the passphrase can
+        // tell stale-wrap from corrupt-body, so the recovery prompt is the correct answer.
+        // (TokenStore keeps the file either way; nothing is abandoned on this signal.)
+        assertEquals(AccountEnvelope.Opened.Locked, AccountEnvelope.open(sealed, phoneA))
+    }
+
+    @Test
+    fun bodyTamperingWithoutPassphraseWrapperIsUnreadable() {
+        val dek = AccountEnvelope.newDek()
+        val sealed = AccountEnvelope.seal(payload, dek, phoneA, passphrase = null, previousPass = null, keepRawKey = false)
+        sealed[sealed.lastIndex] = (sealed.last().toInt() xor 0x5a).toByte()
+        // No passphrase wrapper to fall back on: nothing can open this file.
         assertEquals(AccountEnvelope.Opened.Unreadable, AccountEnvelope.open(sealed, phoneA))
     }
 

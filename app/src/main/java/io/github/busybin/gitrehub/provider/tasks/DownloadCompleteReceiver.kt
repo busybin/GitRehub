@@ -72,8 +72,12 @@ class DownloadCompleteReceiver : BroadcastReceiver() {
         val displayName = runCatching {
             manager.query(DownloadManager.Query().setFilterById(id))?.use { cursor ->
                 if (cursor.moveToFirst()) {
-                    cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_DISPLAY_NAME))
-                        ?.takeIf { it.isNotBlank() }
+                    val nameCol = cursor.getColumnIndex("_display_name")
+                    if (nameCol >= 0) {
+                        cursor.getString(nameCol)?.takeIf { it.isNotBlank() }
+                    } else {
+                        null
+                    }
                 } else {
                     null
                 }

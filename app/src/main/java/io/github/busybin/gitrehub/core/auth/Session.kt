@@ -14,6 +14,7 @@ import io.github.busybin.gitrehub.helper.LocalAccountTraces
 import io.github.busybin.gitrehub.helper.PrefGetter
 import io.github.busybin.gitrehub.provider.rest.HttpCache
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -95,7 +96,7 @@ object Session {
      * back unauthorized until the next launch.
      */
     suspend fun loginWithToken(token: String): User =
-        kotlinx.coroutines.sync.withLock(accountMutex) { loginWithTokenLocked(token) }
+        accountMutex.withLock { loginWithTokenLocked(token) }
 
     private suspend fun loginWithTokenLocked(token: String): User {
         val clean = token.trim()
@@ -150,7 +151,7 @@ object Session {
      * login screen.
      */
     suspend fun importLegacyAccount(): Boolean =
-        kotlinx.coroutines.sync.withLock(accountMutex) { importLegacyAccountLocked() }
+        accountMutex.withLock { importLegacyAccountLocked() }
 
     private suspend fun importLegacyAccountLocked(): Boolean {
         if (TokenStore.current() != null) {
@@ -220,7 +221,7 @@ object Session {
      * of the account just left must not be answerable for the one being entered.
      */
     suspend fun switchTo(login: String): Boolean =
-        kotlinx.coroutines.sync.withLock(accountMutex) { switchToLocked(login) }
+        accountMutex.withLock { switchToLocked(login) }
 
     private suspend fun switchToLocked(login: String): Boolean {
         val current = TokenStore.current()
@@ -254,7 +255,7 @@ object Session {
 
     /** Forgets a stored account; the current one can only be left through [logout]. */
     suspend fun removeAccount(login: String): Boolean =
-        kotlinx.coroutines.sync.withLock(accountMutex) { removeAccountLocked(login) }
+        accountMutex.withLock { removeAccountLocked(login) }
 
     private suspend fun removeAccountLocked(login: String): Boolean {
         // Same reason as switchTo/logout: a worker still writing into the pack directory would
@@ -283,7 +284,7 @@ object Session {
     }
 
     /** Signs out: the account leaves the encrypted store and the in-memory token with it. */
-    suspend fun logout() = kotlinx.coroutines.sync.withLock(accountMutex) { logoutLocked() }
+    suspend fun logout() = accountMutex.withLock { logoutLocked() }
 
     private suspend fun logoutLocked() {
         RepoPackSyncer.cancelAndJoin(silent = true)

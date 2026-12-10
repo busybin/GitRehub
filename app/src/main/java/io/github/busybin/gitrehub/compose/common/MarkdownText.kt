@@ -245,7 +245,6 @@ private fun markdownPalette(): MarkdownPalette {
     }
 }
 
-    if (markdown.isNullOrBlank()) "" else MarkDownProvider.stripMdText(markdown)
 
 /**
  * Table-of-contents state for a rendered document: the heading list plus the mapping from a heading

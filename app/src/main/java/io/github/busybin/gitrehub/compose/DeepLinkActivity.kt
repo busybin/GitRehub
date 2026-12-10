@@ -3,6 +3,7 @@ package io.github.busybin.gitrehub.compose
 import android.app.Activity
 import android.content.Intent
 import android.app.AlertDialog
+import io.github.busybin.gitrehub.R
 import android.net.Uri
 import android.os.Bundle
 import io.github.busybin.gitrehub.compose.common.PendingText
