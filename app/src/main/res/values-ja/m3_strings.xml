@@ -1136,6 +1136,7 @@ GitHub にはサードパーティ製クライアント向けのプッシュチ�
     <!-- offline issue banner -->
     <string name="m3_issue_offline_banner">オフラインコピー · コメントは含みません</string>
 
+    <!-- Offline pack: queue, cancel, interrupt checks -->
     <string name="m3_pack_phase_code">ファイルをダウンロード中…</string>
     <string name="m3_pack_phase_issues">Issue をダウンロード中…</string>
     <string name="m3_pack_queue_waiting">待機中 %1$d</string>
