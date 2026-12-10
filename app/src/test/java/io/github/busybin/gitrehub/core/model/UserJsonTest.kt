@@ -14,7 +14,7 @@ class UserJsonTest {
               "login": "octocat",
               "name": "The Octocat",
               "avatar_url": "https://avatars.githubusercontent.com/u/583231",
-              "html_url": "https://github.com/busybin",
+              "html_url": "https://github.com/octocat",
               "bio": null,
               "company": "none",
               "blog": "",
@@ -34,7 +34,7 @@ class UserJsonTest {
         assertEquals("octocat", user.login)
         assertEquals("The Octocat", user.name)
         assertEquals("https://avatars.githubusercontent.com/u/583231", user.avatarUrl)
-        assertEquals("https://github.com/busybin", user.htmlUrl)
+        assertEquals("https://github.com/octocat", user.htmlUrl)
         assertEquals(12L, user.publicRepos)
         assertEquals(3L, user.publicGists)
         assertEquals(7L, user.followers)
